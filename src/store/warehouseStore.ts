@@ -1,0 +1,185 @@
+import { create } from 'zustand';
+import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
+import { parseCanonicalAddress as parseAddress } from '../domain/address';
+import { assertXlsxBuffer, parseWorkbook } from '../features/import/parseWorkbook';
+import type { PositionIndex } from '../features/search/searchIndex';
+import { deriveFrom } from './derive';
+import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
+
+export type Tab = 'warehouse' | 'report';
+
+export interface Notice {
+  kind: 'info' | 'error';
+  text: string;
+}
+
+interface WarehouseState {
+  /* ── данные ── */
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  importing: boolean;
+  notice: Notice | null;
+  parsed: ParsedWorkbook | null;
+  links: LinkMap;
+  /* ── производное (пересчитывается в одном set вместе с источником) ── */
+  matchByNameKey: Record<string, ResolvedMatch>;
+  staleLinkKeys: string[];
+  searchIndex: PositionIndex | null;
+  /* ── UI ── */
+  tab: Tab;
+  query: string;
+  selectedRack: number;
+  selectedAddress: string | null;
+  /** nameKey, по которому отфильтрован отчёт качества (переход из карточки позиции) */
+  reportFocus: string | null;
+
+  /* ── действия ── */
+  init: () => Promise<void>;
+  importFile: (file: File) => Promise<void>;
+  confirmLink: (nameKey: string, catalogId: string) => void;
+  removeLink: (nameKey: string) => void;
+  pruneStaleLinks: () => void;
+  dismissNotice: () => void;
+  setTab: (tab: Tab) => void;
+  setQuery: (query: string) => void;
+  selectRack: (rack: number) => void;
+  /** Выбрать ячейку: переключает стеллаж и вкладку «Склад» */
+  selectAddress: (address: string | null) => void;
+  setReportFocus: (nameKey: string | null) => void;
+  /** Из карточки позиции → отчёт, отфильтрованный по этому наименованию */
+  openReportFor: (nameKey: string) => void;
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : 'Неизвестная ошибка';
+}
+
+/** Состояние после успешного разбора книги: данные + производное + сброс UI-выбора. */
+function applied(parsed: ParsedWorkbook, links: LinkMap) {
+  return {
+    ...deriveFrom(parsed, links),
+    parsed,
+    links,
+    status: 'ready' as const,
+    selectedRack: parsed.positions[0]?.rack ?? 1,
+    selectedAddress: null,
+    query: '',
+    reportFocus: null,
+  };
+}
+
+export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
+  status: 'idle',
+  importing: false,
+  notice: null,
+  parsed: null,
+  links: {},
+  matchByNameKey: {},
+  staleLinkKeys: [],
+  searchIndex: null,
+  tab: 'warehouse',
+  query: '',
+  selectedRack: 1,
+  selectedAddress: null,
+  reportFocus: null,
+
+  init: async () => {
+    // React.StrictMode в dev вызывает эффекты дважды — защищаемся от двойной загрузки
+    if (get().status !== 'idle') return;
+    set({ status: 'loading' });
+
+    const links = await loadLinks();
+    try {
+      // 1) ранее загруженный пользователем файл
+      const saved = await loadWorkbook();
+      if (saved) {
+        try {
+          set(applied(parseWorkbook(saved.buffer, saved.fileName, 'upload'), links));
+          return;
+        } catch (e) {
+          console.warn('Сохранённая книга не разобралась, берём sklad.xlsx из public/', e);
+        }
+      }
+
+      // 2) дефолтный файл из public/ (не сохраняем: при замене файла в public/ он подхватится сам)
+      const res = await fetch(`${import.meta.env.BASE_URL}sklad.xlsx`);
+      if (!res.ok) throw new Error(`public/sklad.xlsx не найден (HTTP ${res.status}).`);
+      const buffer = await res.arrayBuffer();
+      assertXlsxBuffer(buffer);
+      set(applied(parseWorkbook(buffer, 'sklad.xlsx', 'default'), links));
+    } catch (e) {
+      set({
+        status: 'error',
+        links,
+        notice: { kind: 'error', text: `${errorText(e)} Положите sklad.xlsx в public/ или загрузите файл кнопкой.` },
+      });
+    }
+  },
+
+  importFile: async (file) => {
+    set({ importing: true, notice: null });
+    try {
+      const buffer = await file.arrayBuffer();
+      const parsed = parseWorkbook(buffer, file.name, 'upload');
+      await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
+      set({
+        ...applied(parsed, get().links),
+        importing: false,
+        notice: {
+          kind: 'info',
+          text: `Загружен «${file.name}»: позиций ${parsed.stats.positions}, записей номенклатуры ${parsed.stats.catalogItems}.`,
+        },
+      });
+    } catch (e) {
+      // предыдущие данные остаются на месте
+      set({ importing: false, notice: { kind: 'error', text: `Не удалось загрузить файл: ${errorText(e)}` } });
+    }
+  },
+
+  confirmLink: (nameKey, catalogId) => {
+    const { parsed, links } = get();
+    if (!parsed) return;
+    const link: ItemLink = { nameKey, catalogId, confirmedAt: Date.now() };
+    const next: LinkMap = { ...links, [nameKey]: link };
+    set({ links: next, ...deriveFrom(parsed, next) });
+    void saveLinks(next);
+  },
+
+  removeLink: (nameKey) => {
+    const { parsed, links } = get();
+    if (!parsed || !links[nameKey]) return;
+    const next: LinkMap = { ...links };
+    delete next[nameKey];
+    set({ links: next, ...deriveFrom(parsed, next) });
+    void saveLinks(next);
+  },
+
+  pruneStaleLinks: () => {
+    const { parsed, links, staleLinkKeys } = get();
+    if (!parsed || staleLinkKeys.length === 0) return;
+    const next: LinkMap = { ...links };
+    for (const key of staleLinkKeys) delete next[key];
+    set({ links: next, ...deriveFrom(parsed, next) });
+    void saveLinks(next);
+  },
+
+  dismissNotice: () => set({ notice: null }),
+  setTab: (tab) => set({ tab }),
+  setQuery: (query) => set({ query }),
+  selectRack: (rack) => set({ selectedRack: rack }),
+
+  selectAddress: (address) => {
+    if (!address) {
+      set({ selectedAddress: null });
+      return;
+    }
+    const parsedAddress = parseAddress(address);
+    set({
+      selectedAddress: address,
+      tab: 'warehouse',
+      ...(parsedAddress ? { selectedRack: parsedAddress.rack } : {}),
+    });
+  },
+
+  setReportFocus: (nameKey) => set({ reportFocus: nameKey }),
+  openReportFor: (nameKey) => set({ reportFocus: nameKey, tab: 'report' }),
+}));

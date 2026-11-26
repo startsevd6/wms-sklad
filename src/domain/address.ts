@@ -53,8 +53,17 @@ export function formatRackCode(rack: number): string {
 }
 
 /** `{rack: 4, shelf: 'A', position: 7}` → `04-A-07`. */
-export function formatAddress(address: Address): AddressString {
-  return `${formatRackCode(address.rack)}-${address.shelf}-${String(address.position).padStart(2, '0')}`;
+export function formatAddress(address: Address): AddressString;
+export function formatAddress(rack: number, shelf: string, slot: number): AddressString;
+export function formatAddress(
+    addressOrRack: Address | number,
+    shelf?: string,
+    slot?: number,
+): AddressString {
+  if (typeof addressOrRack === 'number') {
+    return `${formatRackCode(addressOrRack)}-${shelf}-${String(slot).padStart(2, '0')}` as AddressString;
+  }
+  return `${formatRackCode(addressOrRack.rack)}-${addressOrRack.shelf}-${String(addressOrRack.position).padStart(2, '0')}` as AddressString;
 }
 
 export interface AddressError {
@@ -95,4 +104,21 @@ export function compareAddresses(a: Address, b: Address): number {
 
 export function isSameShelf(a: Address, b: Address): boolean {
   return a.rack === b.rack && a.shelf === b.shelf;
+}
+
+export interface ParsedAddress {
+  rack: number;
+  shelf: ShelfLetter;
+  slot: number;
+}
+
+/** Разбирает адрес в простой объект `{ rack, shelf, slot }` для компонентов UI. */
+export function parseCanonicalAddress(input: string): ParsedAddress | null {
+  const res = parseAddress(input);
+  if (!res.ok) return null;
+  return {
+    rack: res.value.rack,
+    shelf: res.value.shelf,
+    slot: res.value.position,
+  };
 }

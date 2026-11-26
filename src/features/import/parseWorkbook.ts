@@ -1,0 +1,609 @@
+import * as XLSX from 'xlsx';
+import {
+  DEFAULT_RACK_DEPTH_MM,
+  DEFAULT_RACK_HEIGHT_CM,
+  DEFAULT_RACK_WIDTH_MM,
+  MATCH_AUTO_THRESHOLD,
+  MATCH_SUGGEST_THRESHOLD,
+  RACK_COUNT,
+  SHEET,
+  SHELF_LETTERS,
+  SLOTS_PER_SHELF,
+  type ShelfLetter,
+} from '../../domain/constants';
+import { formatAddress } from '../../domain/address';
+import type {
+  BaseMatch,
+  CatalogItem,
+  Issue,
+  IssueKind,
+  ParsedWorkbook,
+  Position,
+  RackSpec,
+  Severity,
+} from '../../domain/types';
+import { normalizeText, tokenizeForMatch } from '../../shared/lib/normalize';
+import { rankCandidates, type CatalogTokens } from './matching';
+
+type Row = unknown[];
+
+interface SheetRows {
+  rows: Row[];
+  /** смещение начала диапазона листа (0-based), чтобы получать настоящие адреса ячеек */
+  r0: number;
+  c0: number;
+}
+
+/** .xlsx — это zip, он начинается с байтов «PK». Нужно, чтобы отличить файл от index.html (SPA-fallback Vite). */
+export function assertXlsxBuffer(buffer: ArrayBuffer): void {
+  const head = new Uint8Array(buffer.slice(0, 2));
+  if (head[0] !== 0x50 || head[1] !== 0x4b) {
+    throw new Error('Файл не похож на .xlsx (нет сигнатуры zip). Проверьте, что это книга Excel.');
+  }
+}
+
+function findSheet(wb: XLSX.WorkBook, name: string): XLSX.WorkSheet | null {
+  const found = wb.SheetNames.find((n) => n.trim().toLowerCase() === name.toLowerCase());
+  return found ? wb.Sheets[found] : null;
+}
+
+function readRows(ws: XLSX.WorkSheet): SheetRows {
+  const ref = ws['!ref'];
+  const start = ref ? XLSX.utils.decode_range(ref).s : { r: 0, c: 0 };
+  const rows = XLSX.utils.sheet_to_json<Row>(ws, {
+    header: 1,
+    defval: null,
+    raw: true,
+    blankrows: true,
+  });
+  return { rows, r0: start.r, c0: start.c };
+}
+
+function asText(v: unknown): string | null {
+  if (typeof v === 'string') {
+    const t = v.trim();
+    return t ? t : null;
+  }
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  return null;
+}
+
+function cleanName(raw: string): string {
+  return raw.replace(/\s*[\r\n]+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+interface ParsedQty {
+  min: number;
+  max: number;
+  unit: string | null;
+}
+
+/** «160шт» → 160; «5-6шт» → 5..6; «1 000 шт» → 1000. */
+export function parseQty(raw: string): ParsedQty | null {
+  const s = raw.replace(/(\d)\s+(?=\d)/g, '$1').trim();
+  const m = /^(\d+(?:[.,]\d+)?)(?:\s*[-–—]\s*(\d+(?:[.,]\d+)?))?\s*([^\d\s]*)$/.exec(s);
+  if (!m) return null;
+  const toNum = (x: string) => Number(x.replace(',', '.'));
+  const min = toNum(m[1]);
+  const max = m[2] !== undefined ? toNum(m[2]) : min;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return null;
+  return { min: Math.min(min, max), max: Math.max(min, max), unit: m[3] || null };
+}
+
+function severityOrder(s: Severity): number {
+  return s === 'error' ? 0 : s === 'warning' ? 1 : 2;
+}
+
+/* ───────────────────────── Лист «Sklad» ───────────────────────── */
+
+interface RackBlock {
+  rack: number;
+  boxCol: number;
+  slotCol: number;
+  nameCol: number;
+  qtyCol: number;
+}
+
+function parseStock(ws: XLSX.WorkSheet, issues: Issue[]): Position[] {
+  const { rows, r0, c0 } = readRows(ws);
+  const at = (i: number, j: number) => XLSX.utils.encode_cell({ r: i + r0, c: j + c0 });
+
+  const headerIdx = rows.findIndex((r) => r.some((c) => asText(c) === 'Наименование'));
+  if (headerIdx < 1) {
+    throw new Error('Лист «Sklad»: не найдена строка заголовков с колонкой «Наименование».');
+  }
+  const header = rows[headerIdx];
+  const rackRow = rows[headerIdx - 1] ?? [];
+
+  // Каждый стеллаж — блок из 4 колонок: Коробка | № | Наименование | Кол
+  const blocks: RackBlock[] = [];
+  header.forEach((cell, j) => {
+    if (asText(cell) !== 'Наименование') return;
+    const boxCol = j - 2;
+    const n = Number(asText(rackRow[boxCol]));
+    const rack = Number.isInteger(n) && n > 0 ? n : blocks.length + 1;
+    if (rack > RACK_COUNT) {
+      issues.push({
+        id: `rack_out_of_range:${rack}`,
+        kind: 'rack_out_of_range',
+        severity: 'error',
+        subject: `Стеллаж ${rack}`,
+        message: `Номер стеллажа ${rack} вне диапазона 1–${RACK_COUNT}, блок пропущен.`,
+        nameKey: null,
+        addresses: [],
+        cells: [at(headerIdx - 1, boxCol)],
+      });
+      return;
+    }
+    blocks.push({ rack, boxCol, slotCol: j - 1, nameCol: j, qtyCol: j + 1 });
+  });
+
+  const positions: Position[] = [];
+  const seen = new Set<string>();
+  const reportedShelves = new Set<string>();
+  let shelf: string | null = null;
+  let shelfStartIdx = headerIdx + 1;
+
+  const push = (
+    kind: IssueKind,
+    severity: Severity,
+    subject: string,
+    message: string,
+    address: string | null,
+    cell: string,
+  ) => {
+    issues.push({
+      id: `${kind}:${address ?? cell}`,
+      kind,
+      severity,
+      subject,
+      message,
+      nameKey: null,
+      addresses: address ? [address] : [],
+      cells: [cell],
+    });
+  };
+
+  for (let i = headerIdx + 1; i < rows.length; i++) {
+    const row = rows[i];
+    const a = asText(row[0]);
+    if (a && /^[A-Za-z]$/.test(a)) {
+      shelf = a.toUpperCase();
+      shelfStartIdx = i;
+    }
+    if (!shelf) continue;
+
+    if (!(SHELF_LETTERS as readonly string[]).includes(shelf)) {
+      if (!reportedShelves.has(shelf)) {
+        reportedShelves.add(shelf);
+        issues.push({
+          id: `unknown_shelf:${shelf}`,
+          kind: 'unknown_shelf',
+          severity: 'error',
+          subject: `Полка ${shelf}`,
+          message: `Буква полки «${shelf}» вне диапазона A–M, строки пропущены.`,
+          nameKey: null,
+          addresses: [],
+          cells: [at(shelfStartIdx, 0)],
+        });
+      }
+      continue;
+    }
+    const shelfLetter = shelf as ShelfLetter;
+
+    for (const b of blocks) {
+      const rawNameValue = row[b.nameCol];
+      const rawName =
+        typeof rawNameValue === 'string'
+          ? rawNameValue
+          : typeof rawNameValue === 'number'
+            ? String(rawNameValue)
+            : null;
+      const name = rawName ? cleanName(rawName) : '';
+      const qtyValue = row[b.qtyCol];
+      const qtyCellText = asText(qtyValue);
+
+      if (!name) {
+        if (qtyCellText) {
+          push(
+            'qty_without_name',
+            'warning',
+            `Кол-во без наименования`,
+            `В ячейке ${at(i, b.qtyCol)} указано «${qtyCellText}», но наименование пустое.`,
+            null,
+            at(i, b.qtyCol),
+          );
+        }
+        continue;
+      }
+
+      // № позиции: в норме 1..32; если пусто — считаем по смещению внутри полки
+      const slotText = asText(row[b.slotCol]);
+      let slot = Number(slotText);
+      if (!Number.isInteger(slot)) {
+        slot = i - shelfStartIdx + 1;
+        push(
+          'slot_missing',
+          'warning',
+          name,
+          `Нет номера позиции в ${at(i, b.slotCol)}; принят ${slot} по порядку строки.`,
+          null,
+          at(i, b.slotCol),
+        );
+      }
+      if (slot < 1 || slot > SLOTS_PER_SHELF) {
+        push(
+          'slot_out_of_range',
+          'error',
+          name,
+          `Номер позиции ${slot} вне диапазона 1–${SLOTS_PER_SHELF}, строка пропущена.`,
+          null,
+          at(i, b.slotCol),
+        );
+        continue;
+      }
+
+      const address = formatAddress(b.rack, shelfLetter, slot);
+      if (seen.has(address)) {
+        push(
+          'duplicate_address',
+          'error',
+          name,
+          `Адрес ${address} встречается повторно; вторая запись пропущена.`,
+          address,
+          at(i, b.nameCol),
+        );
+        continue;
+      }
+      seen.add(address);
+
+      let qtyRaw: string | null = null;
+      let qtyMin: number | null = null;
+      let qtyMax: number | null = null;
+      let unit: string | null = null;
+      if (typeof qtyValue === 'number' && Number.isFinite(qtyValue)) {
+        qtyRaw = String(qtyValue);
+        qtyMin = qtyMax = qtyValue;
+      } else if (qtyCellText) {
+        qtyRaw = qtyCellText;
+        const q = parseQty(qtyCellText);
+        if (q) {
+          qtyMin = q.min;
+          qtyMax = q.max;
+          unit = q.unit;
+          if (q.min !== q.max) {
+            push(
+              'qty_range',
+              'info',
+              name,
+              `Количество «${qtyCellText}» задано диапазоном; в суммах учитывается как ${q.min}–${q.max}.`,
+              address,
+              at(i, b.qtyCol),
+            );
+          }
+        } else {
+          push(
+            'qty_unparsed',
+            'error',
+            name,
+            `Количество «${qtyCellText}» не распознано.`,
+            address,
+            at(i, b.qtyCol),
+          );
+        }
+      } else {
+        push(
+          'qty_missing',
+          'warning',
+          name,
+          `Не указано количество в ${at(i, b.qtyCol)}.`,
+          address,
+          at(i, b.qtyCol),
+        );
+      }
+
+      if (rawName && /[\r\n]/.test(rawName.trim())) {
+        push(
+          'multiline_name',
+          'info',
+          name,
+          'Наименование было многострочным (серийные номера и т.п.); переносы заменены пробелами.',
+          address,
+          at(i, b.nameCol),
+        );
+      }
+
+      positions.push({
+        address,
+        rack: b.rack,
+        shelf: shelfLetter,
+        slot,
+        boxLabel: asText(row[b.boxCol]),
+        name,
+        nameKey: normalizeText(name),
+        qtyRaw,
+        qtyMin,
+        qtyMax,
+        unit,
+        src: {
+          sheet: SHEET.stock,
+          nameCell: at(i, b.nameCol),
+          qtyCell: qtyCellText ? at(i, b.qtyCol) : null,
+          slotCell: at(i, b.slotCol),
+          boxCell: asText(row[b.boxCol]) ? at(i, b.boxCol) : null,
+        },
+      });
+    }
+  }
+
+  positions.sort(
+    (x, y) =>
+      x.rack - y.rack ||
+      SHELF_LETTERS.indexOf(x.shelf) - SHELF_LETTERS.indexOf(y.shelf) ||
+      x.slot - y.slot,
+  );
+  return positions;
+}
+
+/** Серии подряд идущих одинаковых позиций (имя + количество) длиной ≥ 3. */
+function detectDuplicateSeries(positions: Position[], issues: Issue[]): void {
+  const groups = new Map<string, Position[]>();
+  for (const p of positions) {
+    const key = `${p.rack}-${p.shelf}`;
+    const list = groups.get(key);
+    if (list) list.push(p);
+    else groups.set(key, [p]);
+  }
+  for (const list of groups.values()) {
+    let i = 0;
+    while (i < list.length) {
+      let j = i;
+      while (
+        j + 1 < list.length &&
+        list[j + 1].slot === list[j].slot + 1 &&
+        list[j + 1].nameKey === list[i].nameKey &&
+        list[j + 1].qtyRaw === list[i].qtyRaw
+      ) {
+        j++;
+      }
+      const len = j - i + 1;
+      if (len >= 3) {
+        const run = list.slice(i, j + 1);
+        issues.push({
+          id: `duplicate_series:${run[0].address}`,
+          kind: 'duplicate_series',
+          severity: 'info',
+          subject: run[0].name,
+          message: `Серия из ${len} одинаковых позиций подряд (${run[0].qtyRaw ?? 'без кол-ва'}): ${run[0].address} … ${run[len - 1].address}. Каждая считается отдельной единицей хранения — проверьте, не одна ли это позиция.`,
+          nameKey: null,
+          addresses: run.map((p) => p.address),
+          cells: run.map((p) => p.src.nameCell),
+        });
+      }
+      i = j + 1;
+    }
+  }
+}
+
+/* ───────────────────────── Лист «Номенклатура» ───────────────────────── */
+
+function parseCatalog(ws: XLSX.WorkSheet, issues: Issue[]): CatalogItem[] {
+  const { rows, r0, c0 } = readRows(ws);
+  const at = (i: number, j: number) => XLSX.utils.encode_cell({ r: i + r0, c: j + c0 });
+
+  const headerIdx = rows.slice(0, 6).findIndex((r) => r.some((c) => asText(c) === 'Наименование материалов'));
+  const header = headerIdx >= 0 ? rows[headerIdx] : (rows[0] ?? []);
+  const nameCol = Math.max(
+    0,
+    header.findIndex((c) => /наименован/i.test(asText(c) ?? '')),
+  );
+  const barcodeCol = header.findIndex((c) => /штр?их-?\s*код/i.test(asText(c) ?? ''));
+  if (barcodeCol < 0) {
+    throw new Error('Лист «Номенклатура»: не найдена колонка «Штрих-код».');
+  }
+
+  const items: CatalogItem[] = [];
+  const barcodeSeen = new Map<string, number>();
+  let category: string | null = null;
+
+  for (let i = Math.max(headerIdx, 0) + 1; i < rows.length; i++) {
+    const row = rows[i];
+    const name = asText(row[nameCol]);
+    if (!name) continue;
+
+    const rawBarcode = row[barcodeCol];
+    // Если Excel отдал штрихкод числом, ведущие нули потеряны — добиваем до 6 знаков (формат файла: 006517).
+    const barcode =
+      typeof rawBarcode === 'number' ? String(rawBarcode).padStart(6, '0') : asText(rawBarcode);
+
+    if (!barcode) {
+      if (normalizeText(name) !== 'итого') category = name;
+      continue;
+    }
+
+    let id = barcode;
+    const dupRow = barcodeSeen.get(barcode);
+    if (dupRow !== undefined) {
+      id = `${barcode}#${i + r0 + 1}`;
+      issues.push({
+        id: `duplicate_barcode:${barcode}:${i}`,
+        kind: 'duplicate_barcode',
+        severity: 'warning',
+        subject: name,
+        message: `Штрихкод ${barcode} уже встречался в строке ${dupRow}.`,
+        nameKey: null,
+        addresses: [],
+        cells: [at(i, barcodeCol)],
+      });
+    } else {
+      barcodeSeen.set(barcode, i + r0 + 1);
+    }
+
+    const cleaned = cleanName(name);
+    items.push({
+      id,
+      barcode,
+      name: cleaned,
+      nameKey: normalizeText(cleaned),
+      category,
+      cell: at(i, nameCol),
+    });
+  }
+  return items;
+}
+
+/* ───────────────────────── Лист «Описание склада» ───────────────────────── */
+
+interface RackDescription {
+  model: string | null;
+  depthMm: number;
+  widthMm: number;
+}
+
+/** Ищет строки вида: 1 | Стеллаж Металл-Пакс | 600х1000. */
+function parseRackDescriptions(ws: XLSX.WorkSheet | null): Map<number, RackDescription> {
+  const result = new Map<number, RackDescription>();
+  if (!ws) return result;
+  const { rows } = readRows(ws);
+  for (const row of rows) {
+    for (let j = 0; j < row.length - 1; j++) {
+      const n = row[j];
+      if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > RACK_COUNT) continue;
+      const title = asText(row[j + 1]);
+      if (!title || !/стеллаж/i.test(title)) continue;
+      const dims = /(\d+)\s*[хxX×*]\s*(\d+)/i.exec(asText(row[j + 2]) ?? '');
+      if (!dims) continue;
+      const a = Number(dims[1]);
+      const b = Number(dims[2]);
+      result.set(n, {
+        model: title.replace(/^стеллаж\s*/i, '').trim() || null,
+        // «600х1000»: большая сторона — ширина полки, меньшая — глубина
+        widthMm: Math.max(a, b),
+        depthMm: Math.min(a, b),
+      });
+      break;
+    }
+  }
+  return result;
+}
+
+/* ───────────────────────── Точка входа ───────────────────────── */
+
+export function parseWorkbook(
+  buffer: ArrayBuffer,
+  fileName: string,
+  source: 'default' | 'upload',
+): ParsedWorkbook {
+  assertXlsxBuffer(buffer);
+  const wb = XLSX.read(new Uint8Array(buffer), { type: 'array' });
+
+  const stockSheet = findSheet(wb, SHEET.stock);
+  if (!stockSheet) throw new Error(`В книге нет листа «${SHEET.stock}».`);
+  const catalogSheet = findSheet(wb, SHEET.catalog);
+  if (!catalogSheet) throw new Error(`В книге нет листа «${SHEET.catalog}».`);
+
+  const issues: Issue[] = [];
+  const positions = parseStock(stockSheet, issues);
+  detectDuplicateSeries(positions, issues);
+  const catalog = parseCatalog(catalogSheet, issues);
+
+  // Стеллажи: размеры из «Описание склада», остальные — по умолчанию
+  const descriptions = parseRackDescriptions(findSheet(wb, SHEET.description));
+  const racks: RackSpec[] = [];
+  const undescribed: number[] = [];
+  for (let n = 1; n <= RACK_COUNT; n++) {
+    const d = descriptions.get(n);
+    if (!d) undescribed.push(n);
+    racks.push({
+      number: n,
+      model: d?.model ?? null,
+      depthMm: d?.depthMm ?? DEFAULT_RACK_DEPTH_MM,
+      widthMm: d?.widthMm ?? DEFAULT_RACK_WIDTH_MM,
+      heightCm: DEFAULT_RACK_HEIGHT_CM,
+      described: Boolean(d),
+    });
+  }
+  if (undescribed.length > 0) {
+    issues.push({
+      id: 'rack_dims_missing',
+      kind: 'rack_dims_missing',
+      severity: 'info',
+      subject: `Стеллажи без размеров: ${undescribed.map((n) => String(n).padStart(2, '0')).join(', ')}`,
+      message: `На листе «${SHEET.description}» нет размеров для этих стеллажей. Приняты ${DEFAULT_RACK_DEPTH_MM}×${DEFAULT_RACK_WIDTH_MM} мм и высота ${DEFAULT_RACK_HEIGHT_CM} см.`,
+      nameKey: null,
+      addresses: [],
+      cells: [],
+    });
+  }
+
+  // Индексы
+  const byAddress: Record<string, Position> = {};
+  const addressesByNameKey: Record<string, string[]> = {};
+  for (const p of positions) {
+    byAddress[p.address] = p;
+    (addressesByNameKey[p.nameKey] ??= []).push(p.address);
+  }
+  const catalogById: Record<string, CatalogItem> = {};
+  for (const c of catalog) catalogById[c.id] = c;
+
+  // Нечёткое сопоставление: по одному разу на уникальное наименование
+  const catalogTokens: CatalogTokens[] = catalog.map((c) => ({
+    id: c.id,
+    tokens: tokenizeForMatch(c.name),
+  }));
+  const baseMatches: Record<string, BaseMatch> = {};
+  for (const [nameKey, addresses] of Object.entries(addressesByNameKey)) {
+    const candidates = rankCandidates(tokenizeForMatch(nameKey), catalogTokens);
+    const best = candidates[0]?.score ?? 0;
+    const status =
+      best >= MATCH_AUTO_THRESHOLD ? 'auto' : best >= MATCH_SUGGEST_THRESHOLD ? 'suggested' : 'none';
+    baseMatches[nameKey] = { status, candidates };
+
+    const first = byAddress[addresses[0]];
+    const kind: IssueKind =
+      status === 'none' ? 'no_match' : status === 'suggested' ? 'weak_match' : 'auto_match';
+    const message =
+      status === 'none'
+        ? `Нет подходящей строки в номенклатуре (${addresses.length} поз.). Выберите вручную и подтвердите связь.`
+        : status === 'suggested'
+          ? `Похожая строка найдена, но уверенности мало (${Math.round(best * 100)}%). Проверьте и подтвердите связь.`
+          : `Связано автоматически (${Math.round(best * 100)}%). При необходимости подтвердите или замените.`;
+    issues.push({
+      id: `${kind}:${nameKey}`,
+      kind,
+      severity: status === 'auto' ? 'info' : 'warning',
+      subject: first.name,
+      message,
+      nameKey,
+      addresses,
+      cells: addresses.map((a) => byAddress[a].src.nameCell),
+    });
+  }
+
+  issues.sort(
+    (x, y) =>
+      severityOrder(x.severity) - severityOrder(y.severity) ||
+      x.kind.localeCompare(y.kind) ||
+      (x.addresses[0] ?? '').localeCompare(y.addresses[0] ?? ''),
+  );
+
+  return {
+    fileName,
+    source,
+    importedAt: Date.now(),
+    racks,
+    positions,
+    byAddress,
+    addressesByNameKey,
+    catalog,
+    catalogById,
+    baseMatches,
+    issues,
+    stats: {
+      positions: positions.length,
+      uniqueNames: Object.keys(addressesByNameKey).length,
+      catalogItems: catalog.length,
+      occupiedRacks: new Set(positions.map((p) => p.rack)).size,
+    },
+  };
+}

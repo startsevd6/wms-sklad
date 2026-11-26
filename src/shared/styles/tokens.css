@@ -1,0 +1,130 @@
+/*
+ * Дизайн-токены: строгий светлый индустриальный стиль (как в ТЗ_2).
+ * Плоские поверхности, 1px-границы, радиус 2px, без теней и градиентов.
+ * Сигнальный жёлтый — только для «найдено / внимание».
+ */
+:root {
+  --font-sans: 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  --c-bg: #eceef1;
+  --c-surface: #ffffff;
+  --c-surface-2: #f5f6f8;
+  --c-border: #c8cdd5;
+  --c-border-weak: #e1e4e9;
+  --c-border-strong: #8d96a4;
+  --c-text: #1a212c;
+  --c-muted: #5b6676;
+
+  --c-accent: #1d4f91;
+  --c-accent-contrast: #ffffff;
+  --c-accent-weak: #dbe6f4;
+
+  --c-signal: #ffd23f;
+  --c-signal-strong: #b88a00;
+
+  --c-ok: #2e7d32;
+  --c-ok-weak: #e6f2e7;
+  --c-warn: #b26a00;
+  --c-warn-weak: #fff1d6;
+  --c-err: #b3261e;
+  --c-err-weak: #fbe4e2;
+
+  --c-cell-empty: #ffffff;
+  --c-cell-border: #d3d8df;
+  --c-cell-filled: #bfd0e6;
+  --c-cell-filled-border: #7c97bd;
+
+  --radius: 2px;
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 8px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+
+  --fs-xs: 11px;
+  --fs-sm: 13px;
+  --fs-md: 15px;
+  --fs-lg: 18px;
+  --fs-xl: 22px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--c-bg);
+  color: var(--c-text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-md);
+  line-height: 1.4;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.muted {
+  color: var(--c-muted);
+}
+
+/* ── кнопки и поля ── */
+.btn {
+  height: 34px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--c-surface-2);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--c-accent);
+  border-color: var(--c-accent);
+  color: var(--c-accent-contrast);
+}
+
+.btn--primary:hover:not(:disabled) {
+  background: #173f75;
+}
+
+.input {
+  width: 100%;
+  height: 34px;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--c-border-strong);
+  border-radius: var(--radius);
+  background: var(--c-surface);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--fs-sm);
+}
+
+:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}

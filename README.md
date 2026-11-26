@@ -1,32 +1,20 @@
-# React + TypeScript + Vite
+# WMS склад — этап 2 (стор, поиск, 2D-фасад)
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+## Установка
 
-Currently, two official plugins are available:
+1. Скопируйте `src/` в проект (если в вашем `wms-sklad` уже есть `src/domain`, `src/store` и т.п. — сравните файлы и объедините; этот этап самодостаточен и не требует прежнего ingest-кода).
+2. Положите книгу в `public/sklad.xlsx` (копия `2025-07-08_Sklad_RTK54.00.004`).
+3. Зависимости:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```
+npm i zustand idb-keyval minisearch xlsx
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+4. `src/main.tsx` — точка входа; в `index.html` должен быть `<div id="root">` и `<script type="module" src="/src/main.tsx">`.
+5. Нужен `"types": ["vite/client"]` (стандартно в шаблоне Vite) — для `import.meta.env.BASE_URL`.
+
+## Допущения (поменять можно в `src/domain/constants.ts`)
+
+- Полка A — верхняя (`SHELF_A_IS_TOP`), по пометке в Excel «пространство пронумеровано сверху вниз».
+- Высота стеллажа 200 см; размеры «600х1000» читаются как глубина × ширина (большая сторона — ширина). Для стеллажей 10–14 на листе «Описание склада» размеров нет — берутся 600×1000.
+- Координаты в карточке — в системе стеллажа (X вправо, Y от пола, Z от фасада). Мировые будут с layout.json на 3D-этапе.
