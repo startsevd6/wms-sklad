@@ -51,7 +51,6 @@ export interface Rack3DProps {
 
 function Rack3DImpl({
   rackId,
-  label,
   color,
   shelves,
   slotsPerShelf,
@@ -213,7 +212,7 @@ function Rack3DImpl({
               }}
           />
           <span>
-            {rackId} · {label}
+            {rackId}
           </span>
           {hits.length > 0 && (
               <span style={{ color: isSelectedRack ? '#FFFFFF' : COLORS.hit }}>
