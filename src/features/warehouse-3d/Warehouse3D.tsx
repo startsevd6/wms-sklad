@@ -16,7 +16,7 @@ interface LayoutConfig {
     entrance: { wall: string; y: number; width: number }
     columns: { id: string; x: number; y: number; w: number; d: number; h: number }[]
     rackDefaults: { width: number; depth: number; height: number; shelves: string; slotsPerShelf: number }
-    racks: { id: string; zone: string; x: number; y: number; rotation?: number }[]
+    racks: { id: string; zone: string; color: string; x: number; y: number; rotation?: number }[]
 }
 
 const layout = layoutJson as LayoutConfig
@@ -136,12 +136,12 @@ export function Warehouse3D() {
           <Box3 key={c.id} box={{ x: c.x, y: c.y, z: 0, w: c.w, d: c.d, h: c.h }} color={COLORS.column} edges />
         ))}
 
-        {/* Вход */}
+        {/* Вход снизу по центру */}
         <Box3
-          box={{ x: 0, y: entrance.y - entrance.width / 2, z: 0, w: 50, d: entrance.width, h: 0.5 }}
+          box={{ x: 83, y: 0, z: 0, w: entrance.width, d: 35, h: 0.5 }}
           color={COLORS.entrance}
         />
-        <Html position={[0.3, 0.5, -entrance.y * CM]} center zIndexRange={[5, 0]}>
+        <Html position={[1.28, 0.5, -0.2]} center zIndexRange={[5, 0]}>
           <div
             style={{
               font: '600 11px/1.2 system-ui, sans-serif',
@@ -161,6 +161,7 @@ export function Warehouse3D() {
             key={r.id}
             rackId={r.id}
             label={r.zone}
+            color={r.color}
             shelves={SHELVES}
             slotsPerShelf={SLOTS}
             cellBox={cellBox}

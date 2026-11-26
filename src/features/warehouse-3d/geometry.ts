@@ -120,12 +120,11 @@ export function createCellBox(racks: LayoutRackSpec[], defaults: LayoutDefaultsS
     const shelfIdx = shelves.indexOf(parsed.shelf)
     if (shelfIdx < 0 || parsed.slot < 1 || parsed.slot > defaults.slotsPerShelf) return null
 
-    // Полка A (индекс 0) — верхняя
     const z = (shelfCount - 1 - shelfIdx) * shelfH
     const offsetAlong = (parsed.slot - 1) * slotW
 
-    if (rack.rotation === 90) {
-      // Стеллаж вдоль восточной стены (глубина по X, ширина по Y)
+    // Левая стена (лицом вправо, слоты 1..32 идут от входа вглубь)
+    if (rack.rotation === -90) {
       return {
         x: rack.x,
         y: rack.y + offsetAlong,
@@ -136,7 +135,19 @@ export function createCellBox(racks: LayoutRackSpec[], defaults: LayoutDefaultsS
       }
     }
 
-    // Обычный стеллаж вдоль северной или южной стены (ширина по X, глубина по Y)
+    // Правая стена (лицом влево, слоты 1..32 идут от дальней стены ко входу)
+    if (rack.rotation === 90) {
+      return {
+        x: rack.x,
+        y: rack.y + (defaults.slotsPerShelf - parsed.slot) * slotW,
+        z,
+        w: defaults.depth,
+        d: slotW,
+        h: shelfH,
+      }
+    }
+
+    // Дальняя стена сверху (лицом вниз ко входу, слоты 1..32 слева направо)
     return {
       x: rack.x + offsetAlong,
       y: rack.y,

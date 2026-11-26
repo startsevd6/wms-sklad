@@ -6,6 +6,23 @@ import { PositionCard } from './PositionCard';
 import { RackGrid } from './RackGrid';
 import './rack-view.css';
 
+const RACK_COLORS: Record<number, string> = {
+  1: '#FF0000', // Красный
+  2: '#FFA500', // Оранжевый
+  3: '#FFFF00', // Жёлтый
+  4: '#00B050', // Зелёный
+  5: '#00B0F0', // Голубой
+  6: '#0070C0', // Синий
+  7: '#7030A0', // Фиолетовый
+  8: '#C41E3A', // Тёмно-красный
+  9: '#FFCC99', // Персиковый
+  10: '#BA8F4C', // Охра
+  11: '#7FFF00', // Салатовый
+  12: '#30D5C8', // Бирюзовый
+  13: '#0000FF', // Ультрамарин
+  14: '#FF00FF', // Маджента
+};
+
 export function RackView() {
   const parsed = useWarehouseStore((s) => s.parsed);
   const selectedRack = useWarehouseStore((s) => s.selectedRack);
@@ -30,6 +47,7 @@ export function RackView() {
 
   if (!parsed) return null;
   const spec = parsed.racks[selectedRack - 1];
+  const activeColor = RACK_COLORS[spec.number] ?? '#ADB5BD';
 
   return (
     <div className="rack-view">
@@ -38,9 +56,11 @@ export function RackView() {
           {parsed.racks.map((r) => {
             const hitCount = hitsByRack.get(r.number) ?? 0;
             const filled = positionsByRack.get(r.number) ?? 0;
+            const isActive = r.number === selectedRack;
+            const rackColor = RACK_COLORS[r.number] ?? '#ADB5BD';
             const cls = [
               'rack-tab',
-              r.number === selectedRack ? 'is-active' : '',
+              isActive ? 'is-active' : '',
               filled === 0 ? 'is-empty' : '',
               hitCount > 0 ? 'has-hits' : '',
             ]
@@ -51,10 +71,21 @@ export function RackView() {
                 key={r.number}
                 type="button"
                 className={cls}
-                aria-current={r.number === selectedRack ? 'true' : undefined}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                aria-current={isActive ? 'true' : undefined}
                 title={`Стеллаж ${r.number}: позиций ${filled}${hitCount ? `, найдено ${hitCount}` : ''}`}
                 onClick={() => selectRack(r.number)}
               >
+              <span
+                  aria-hidden="true"
+                  style={{
+                    width: 8,
+                    height: 8,
+                    flexShrink: 0,
+                    background: rackColor,
+                    border: `1px solid ${isActive ? 'rgba(255,255,255,0.75)' : 'rgba(0,0,0,0.25)'}`,
+                  }}
+              />
                 <span className="mono">{String(r.number).padStart(2, '0')}</span>
                 {hitCount > 0 && <span className="rack-tab__badge">{hitCount}</span>}
               </button>
@@ -63,7 +94,22 @@ export function RackView() {
         </nav>
 
         <header className="rack-view__head">
-          <h2 className="rack-view__title">Стеллаж {String(spec.number).padStart(2, '0')}</h2>
+          <h2
+              className="rack-view__title"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}
+          >
+          <span
+              aria-hidden="true"
+              style={{
+                width: 12,
+                height: 12,
+                flexShrink: 0,
+                background: activeColor,
+                border: '1px solid rgba(0,0,0,0.25)',
+              }}
+          />
+            Стеллаж {String(spec.number).padStart(2, '0')}
+          </h2>
           <span className="muted">
             {spec.model ? `${spec.model} · ` : ''}
             {spec.depthMm}×{spec.widthMm} мм

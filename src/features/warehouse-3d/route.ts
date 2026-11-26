@@ -112,7 +112,7 @@ export function buildRoute(input: RouteInput): RoutePlan | null {
   // --- Текст маршрута ---
   const rackNum = Number(parsed.rack)
   const zoneText = zone ? ` (${zone})` : ''
-  const meters = Math.round(Math.abs(front.x - START_X) / 100)
+  const meters = Math.round(Math.abs(front.y - 20) / 100)
   const heightCm = Math.round(cz / 10) * 10
   const steps: RouteStep[] = []
 
@@ -124,23 +124,23 @@ export function buildRoute(input: RouteInput): RoutePlan | null {
     steps.push({ text: t, speech: t })
   }
 
-  // Идём на восток: север — слева, юг — справа, восточная стена — прямо, западная — за спиной.
+  // Теперь вход снизу (south) и мы идём вглубь зала на север: west — слева, east — справа, north — прямо в торце.
   const turn: Record<Wall, { text: string; speech: string }> = {
-    north: {
-      text: `Стеллаж ${parsed.rack}${zoneText} — слева. Повернитесь налево.`,
-      speech: `Стеллаж ${rackNum} слева. Повернитесь налево.`,
-    },
-    south: {
-      text: `Стеллаж ${parsed.rack}${zoneText} — справа. Повернитесь направо.`,
-      speech: `Стеллаж ${rackNum} справа. Повернитесь направо.`,
+    west: {
+      text: `Стеллаж ${parsed.rack}${zoneText} — по левой стене. Повернитесь налево.`,
+      speech: `Стеллаж ${rackNum} по левой стене. Повернитесь налево.`,
     },
     east: {
-      text: `Стеллаж ${parsed.rack}${zoneText} — прямо перед вами, в конце прохода.`,
-      speech: `Стеллаж ${rackNum} прямо перед вами, в конце прохода.`,
+      text: `Стеллаж ${parsed.rack}${zoneText} — по правой стене. Повернитесь направо.`,
+      speech: `Стеллаж ${rackNum} по правой стене. Повернитесь направо.`,
     },
-    west: {
-      text: `Стеллаж ${parsed.rack}${zoneText} — у входа, за спиной. Повернитесь кругом.`,
-      speech: `Стеллаж ${rackNum} у входа, за спиной. Повернитесь кругом.`,
+    north: {
+      text: `Стеллаж ${parsed.rack}${zoneText} — прямо в торце зала.`,
+      speech: `Стеллаж ${rackNum} прямо перед вами в торце зала.`,
+    },
+    south: {
+      text: `Стеллаж ${parsed.rack}${zoneText} — у стены со входом.`,
+      speech: `Стеллаж ${rackNum} у стены со входом.`,
     },
   }
   steps.push(turn[wall])

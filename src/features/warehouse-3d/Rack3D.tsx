@@ -51,6 +51,7 @@ export interface Rack3DProps {
 function Rack3DImpl({
   rackId,
   label,
+  color,
   shelves,
   slotsPerShelf,
   cellBox,
@@ -188,8 +189,11 @@ function Rack3DImpl({
       <Html position={[top[0], top[1] + 0.2, top[2]]} center zIndexRange={[5, 0]}>
         <div
           style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
             font: '600 11px/1.2 system-ui, sans-serif',
-            padding: '3px 6px',
+            padding: '3px 7px',
             whiteSpace: 'nowrap',
             pointerEvents: 'none',
             userSelect: 'none',
@@ -198,15 +202,27 @@ function Rack3DImpl({
             border: `1px solid ${isSelectedRack ? COLORS.selected : '#ADB5BD'}`,
           }}
         >
-          {rackId} · {label}
+          <span
+              style={{
+                width: 10,
+                height: 10,
+                flexShrink: 0,
+                background: color ?? '#ADB5BD',
+                border: `1px solid ${isSelectedRack ? '#FFFFFF' : 'rgba(0,0,0,0.25)'}`,
+              }}
+          />
+          <span>
+            {rackId} · {label}
+          </span>
           {hits.length > 0 && (
-            <span style={{ marginLeft: 6, color: isSelectedRack ? '#FFFFFF' : COLORS.hit }}>
+              <span style={{ color: isSelectedRack ? '#FFFFFF' : COLORS.hit }}>
               найдено: {hits.length}
             </span>
           )}
-          {hover && <span style={{ marginLeft: 6, fontWeight: 400 }}>{hover}</span>}
+          {hover && <span style={{ fontWeight: 400 }}>{hover}</span>}
         </div>
       </Html>
+
     </group>
   )
 }
