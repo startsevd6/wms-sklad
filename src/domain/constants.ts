@@ -24,5 +24,5 @@ export const SHEET = {
 } as const;
 
 /** Порог автосвязки с номенклатурой / порог «предложения» для ручного подтверждения. */
-export const MATCH_AUTO_THRESHOLD = 0.9;
+export const MATCH_AUTO_THRESHOLD = 0.85;
 export const MATCH_SUGGEST_THRESHOLD = 0.5;
