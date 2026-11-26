@@ -1,0 +1,277 @@
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Canvas, type ThreeEvent } from '@react-three/fiber'
+import { Edges, Html } from '@react-three/drei'
+import layoutJson from '../../config/layout.json'
+import { useWarehouseStore } from '../../store/warehouseStore'
+import { useSearchHits } from '../search/useSearchHits'
+import { CameraRig, type CameraRigHandle } from './CameraRig'
+import { Rack3D } from './Rack3D'
+import { RouteLine } from './RouteLine'
+import { boxToThree, CM, createCellBox, parseAddress, type Box } from './geometry'
+import { buildRoute } from './route'
+import { useSpeech } from './useSpeech'
+
+interface LayoutConfig {
+    room: { length: number; width: number; height: number }
+    entrance: { wall: string; y: number; width: number }
+    columns: { id: string; x: number; y: number; w: number; d: number; h: number }[]
+    rackDefaults: { width: number; depth: number; height: number; shelves: string; slotsPerShelf: number }
+    racks: { id: string; zone: string; x: number; y: number; rotation?: number }[]
+}
+
+const layout = layoutJson as LayoutConfig
+const cellBox = createCellBox(layout.racks, layout.rackDefaults)
+const SHELVES = layout.rackDefaults.shelves.split('')
+const SLOTS = layout.rackDefaults.slotsPerShelf
+const WALL = 10 // см, толщина стен
+const WALL_H = 30 // см, высота «бортика»
+
+const COLORS = {
+    background: '#EEF1F4',
+    floor: '#DDE2E8',
+    wall: '#9AA4AF',
+    column: '#7D8791',
+    entrance: '#2F9E44',
+    accent: '#E8590C',
+}
+
+export function Warehouse3D() {
+  const rigRef = useRef<CameraRigHandle>(null)
+  const selectionFrom3D = useRef(false)
+
+  const selectedAddress = useWarehouseStore((s) => s.selectedAddress)
+  const selectAddress = useWarehouseStore((s) => s.selectAddress)
+  const hits = useSearchHits()
+  const hitSet = useMemo(() => new Set(hits.map((h) => h.address)), [hits])
+
+  const { room, entrance } = layout
+
+  // Маршрут — производное значение: считаем useMemo из выбранного адреса, а не храним в state.
+  const plan = useMemo(() => {
+    if (!selectedAddress) return null
+    const cell = cellBox(selectedAddress)
+    const parsed = parseAddress(selectedAddress)
+    if (!cell || !parsed) return null
+    const zone = layout.racks.find((r) => r.id === parsed.rack)?.zone
+    return buildRoute({ room, entrance, address: selectedAddress, cell, zone, slotsPerShelf: SLOTS })
+  }, [selectedAddress, room, entrance])
+
+  const { supported, speaking, hasRuVoice, speak, stop } = useSpeech()
+
+  // Стабильный колбэк (useCallback) — иначе memo на Rack3D бессмысленно.
+  const handleSelect = useCallback(
+    (address: string | null) => {
+      // Флаг ставим только если выбор реально изменится — иначе effect не сработает и флаг «залипнет».
+      selectionFrom3D.current = useWarehouseStore.getState().selectedAddress !== address
+      selectAddress(address)
+    },
+    [selectAddress],
+  )
+
+  // Выбор из поиска или 2D-фасада → плавный подлёт. Выбор кликом в самой сцене камеру не двигает.
+  useEffect(() => {
+    if (selectionFrom3D.current) {
+      selectionFrom3D.current = false
+      return
+    }
+    if (plan) rigRef.current?.flyTo(plan)
+  }, [selectedAddress, plan])
+
+  // Новая позиция — старая озвучка уже неактуальна.
+  useEffect(() => {
+    stop()
+  }, [selectedAddress, stop])
+
+  const selectedRackId = selectedAddress ? (parseAddress(selectedAddress)?.rack ?? null) : null
+
+  const walls = useMemo<Box[]>(
+    () => [
+      { x: -WALL, y: -WALL, z: 0, w: WALL, d: room.width + WALL * 2, h: WALL_H }, // запад (вход)
+      { x: room.length, y: -WALL, z: 0, w: WALL, d: room.width + WALL * 2, h: WALL_H }, // восток
+      { x: 0, y: -WALL, z: 0, w: room.length, d: WALL, h: WALL_H }, // юг
+      { x: 0, y: room.width, z: 0, w: room.length, d: WALL, h: WALL_H }, // север
+    ],
+    [room.length, room.width],
+  )
+
+  const floorClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 4) return
+    handleSelect(null)
+  }
+
+  const toggleSpeech = () => {
+    if (speaking) stop()
+    else if (plan) speak(plan.steps.map((s) => s.speech))
+  }
+
+  const midX = (room.length / 2) * CM
+  const midZ = -(room.width / 2) * CM
+
+  return (
+    <div
+      style={{
+        position: 'relative',
+        width: '100%',
+        height: '100%',
+        minHeight: 360,
+        isolation: 'isolate',
+        background: COLORS.background,
+      }}
+    >
+      <Canvas dpr={[1, 2]} camera={{ fov: 40, near: 0.1, far: 300, position: [midX, 22, midZ + 16] }}>
+        <color attach="background" args={[COLORS.background]} />
+        <ambientLight intensity={0.9} />
+        <directionalLight position={[10, 20, 10]} intensity={1.1} />
+
+        <CameraRig ref={rigRef} room={room} />
+
+        {/* Пол — клик по пустому месту снимает выбор */}
+        <Box3 box={{ x: 0, y: 0, z: -1, w: room.length, d: room.width, h: 1 }} color={COLORS.floor} onClick={floorClick} />
+
+        {walls.map((w, i) => (
+          <Box3 key={i} box={w} color={COLORS.wall} />
+        ))}
+
+        {layout.columns.map((c) => (
+          <Box3 key={c.id} box={{ x: c.x, y: c.y, z: 0, w: c.w, d: c.d, h: c.h }} color={COLORS.column} edges />
+        ))}
+
+        {/* Вход */}
+        <Box3
+          box={{ x: 0, y: entrance.y - entrance.width / 2, z: 0, w: 50, d: entrance.width, h: 0.5 }}
+          color={COLORS.entrance}
+        />
+        <Html position={[0.3, 0.5, -entrance.y * CM]} center zIndexRange={[5, 0]}>
+          <div
+            style={{
+              font: '600 11px/1.2 system-ui, sans-serif',
+              padding: '3px 6px',
+              color: '#FFFFFF',
+              background: COLORS.entrance,
+              pointerEvents: 'none',
+              userSelect: 'none',
+            }}
+          >
+            Вход
+          </div>
+        </Html>
+
+        {layout.racks.map((r) => (
+          <Rack3D
+            key={r.id}
+            rackId={r.id}
+            label={r.zone}
+            shelves={SHELVES}
+            slotsPerShelf={SLOTS}
+            cellBox={cellBox}
+            selectedAddress={r.id === selectedRackId ? selectedAddress : null}
+            hitSet={hitSet}
+            onSelect={handleSelect}
+          />
+        ))}
+
+        <RouteLine plan={plan} />
+      </Canvas>
+
+      {/* Панель инструментов — обычный DOM поверх Canvas */}
+      <div style={{ position: 'absolute', top: 8, left: 8, display: 'flex', gap: 4, zIndex: 10 }}>
+        <ToolButton onClick={() => rigRef.current?.overview()}>Весь склад</ToolButton>
+        <ToolButton onClick={() => rigRef.current?.top()}>План сверху</ToolButton>
+        <ToolButton
+          onClick={toggleSpeech}
+          disabled={!plan || !supported}
+          active={speaking}
+          title={
+            !supported
+              ? 'Браузер не поддерживает озвучку'
+              : !plan
+                ? 'Сначала выберите позицию'
+                : !hasRuVoice
+                  ? 'Русский голос не найден — будет использован голос по умолчанию'
+                  : undefined
+          }
+        >
+          {speaking ? 'Остановить' : 'Озвучить маршрут'}
+        </ToolButton>
+      </div>
+
+      {/* Текст маршрута: дублирует озвучку (шумный склад, нет звука, нет русского голоса) */}
+      {plan && (
+        <div
+          style={{
+            position: 'absolute',
+            left: 8,
+            bottom: 8,
+            zIndex: 10,
+            maxWidth: 340,
+            padding: '8px 10px',
+            background: '#FFFFFF',
+            border: '1px solid #ADB5BD',
+            borderLeft: `4px solid ${COLORS.accent}`,
+            font: '400 12px/1.45 system-ui, sans-serif',
+            color: '#212529',
+          }}
+        >
+          <div style={{ fontWeight: 600, marginBottom: 4 }}>
+            Маршрут к {plan.address} · около {Math.max(1, Math.round(plan.walkCm / 100))} м
+          </div>
+          <ol style={{ margin: 0, paddingLeft: 18 }}>
+            {plan.steps.map((s, i) => (
+              <li key={i}>{s.text}</li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface ToolButtonProps {
+  onClick: () => void
+  children: ReactNode
+  disabled?: boolean
+  active?: boolean
+  title?: string
+}
+
+function ToolButton({ onClick, children, disabled, active, title }: ToolButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title}
+      aria-pressed={active}
+      style={{
+        font: '500 12px/1 system-ui, sans-serif',
+        padding: '7px 10px',
+        background: active ? COLORS.accent : '#FFFFFF',
+        color: active ? '#FFFFFF' : disabled ? '#868E96' : '#212529',
+        border: `1px solid ${active ? COLORS.accent : '#ADB5BD'}`,
+        borderRadius: 2,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+interface Box3Props {
+  box: Box
+  color: string
+  edges?: boolean
+  onClick?: (e: ThreeEvent<MouseEvent>) => void
+}
+
+/** Бокс из складских координат (см). Именно здесь происходит перевод в оси three. */
+function Box3({ box, color, edges, onClick }: Box3Props) {
+  const { position, size } = boxToThree(box)
+  return (
+    <mesh position={position} onClick={onClick} raycast={onClick ? undefined : () => null}>
+      <boxGeometry args={size} />
+      <meshStandardMaterial color={color} roughness={0.9} />
+      {edges && <Edges color="#495057" />}
+    </mesh>
+  )
+}

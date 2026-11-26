@@ -7,6 +7,7 @@ import { useReportCounts } from '../store/selectors';
 import { useWarehouseStore } from '../store/warehouseStore';
 import '../shared/styles/tokens.css';
 import './app.css';
+import { Warehouse3D } from "../features/warehouse-3d/Warehouse3D.tsx";
 
 export function App() {
   const status = useWarehouseStore((s) => s.status);
@@ -75,7 +76,19 @@ export function App() {
               {counts.unresolved > 0 && <span className="app__badge">{counts.unresolved}</span>}
             </button>
           </nav>
-          <main className="app__main">{tab === 'warehouse' ? <RackView /> : <QualityReport />}</main>
+          <main className="app__main">
+            {tab === 'warehouse' ? (
+                <>
+                  {/* 2. Выводим 3D-сцену склада с маршрутом над 2D-фасадом */}
+                  <div style={{ height: '420px', marginBottom: '16px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border, #dee2e6)' }}>
+                    <Warehouse3D />
+                  </div>
+                  <RackView />
+                </>
+            ) : (
+                <QualityReport />
+            )}
+          </main>
         </>
       )}
     </div>
