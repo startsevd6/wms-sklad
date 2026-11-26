@@ -39,6 +39,7 @@ interface ShelfGeo {
 export interface Rack3DProps {
   rackId: string
   label: string
+  color?: string
   shelves: string[]
   slotsPerShelf: number
   cellBox: CellBoxFn
