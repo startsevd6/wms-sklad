@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "unit": "cm",
+  "meta": {
+    "description": "Склад RTK54.00.004, Новосибирск. Локальная СК в сантиметрах: начало (0,0) — внутренний угол у входной стены на ПРАВОЙ стороне, если стоять в дверях лицом в зал; ось X — к дальней стене (0…4500), ось Y — к ЛЕВОЙ стене (0…250), ось Z — вверх. Места хранения нумеруются от входной двери налево и далее по часовой стрелке (лист Help, п. 9).",
+    "assumptions": [
+      "Номинальные размеры зала 4500×250 см (≈112,5 м² при 112,9 м² в файле); замеры ширины: 246 см на входе и 257 см у стены.",
+      "Дверь — по центру входной стены, ширина 100 см (в файле не указана).",
+      "Колонна 98×13 см стоит на левой стене напротив стеллажа №4: её длина 98 см ≈ ширине стеллажа (100 см), а глубина стеллажа №4 = 50 см вместо 60 — он придвинут к колонне. Привязку по X нужно подтвердить замером.",
+      "Стеллаж №9 тоже глубиной 50 см, но причина в файле не указана — поставлен вплотную к стене.",
+      "Места 10–14 в файле описаны как «другие зоны»; их размеры (100×60 см) и положение вдоль стен — допущение по правилу «по часовой стрелке».",
+      "Высота стеллажей 200 см по умолчанию делится поровну на 13 полок A–M (A — верхняя)."
+    ]
+  },
+  "room": {
+    "lengthCm": 4500,
+    "widthCm": 250,
+    "ceilingHeightCm": { "entrance": 251, "step": 233, "end": 224 },
+    "measuredWidthCm": { "entrance": 246, "wall": 257 }
+  },
+  "entrance": {
+    "center": { "x": 0, "y": 125 },
+    "widthCm": 100,
+    "geometry": "assumed"
+  },
+  "corridor": {
+    "centerY": 125,
+    "standOffsetCm": 50,
+    "walkSpeedCmPerSec": 120
+  },
+  "defaults": {
+    "rackHeightCm": 200,
+    "shelvesPerRack": 13,
+    "positionsPerShelf": 32
+  },
+  "obstacles": [
+    {
+      "id": "column-1",
+      "kind": "column",
+      "title": "Колонна (выступ 98×13 см)",
+      "box": { "x": 301, "y": 237, "w": 98, "h": 13 },
+      "heightCm": 224,
+      "geometry": "assumed"
+    }
+  ],
+  "places": [
+    { "number": 1, "kind": "rack", "title": "Стеллаж 01", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 0, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 2, "kind": "rack", "title": "Стеллаж 02", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 100, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 3, "kind": "rack", "title": "Стеллаж 03", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 200, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 4, "kind": "rack", "title": "Стеллаж 04", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 50, "facing": "-y", "origin": { "x": 300, "y": 187 }, "wall": "left", "geometry": "assumed", "note": "Глубина 50 см (из файла); смещён на 13 см от стены из-за колонны (допущение)." },
+    { "number": 5, "kind": "rack", "title": "Стеллаж 05", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 400, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 6, "kind": "rack", "title": "Стеллаж 06", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 500, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 7, "kind": "rack", "title": "Стеллаж 07", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 600, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 8, "kind": "rack", "title": "Стеллаж 08", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 700, "y": 190 }, "wall": "left", "geometry": "measured" },
+    { "number": 9, "kind": "rack", "title": "Стеллаж 09", "model": "Металл-Пакс", "widthCm": 100, "depthCm": 50, "facing": "-y", "origin": { "x": 800, "y": 200 }, "wall": "left", "geometry": "assumed", "note": "Глубина 50 см (из файла); причина не указана." },
+    { "number": 10, "kind": "zone", "title": "Зона 10", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 900, "y": 190 }, "wall": "left", "geometry": "assumed", "note": "Назначение и размеры уточнить." },
+    { "number": 11, "kind": "zone", "title": "Зона 11", "widthCm": 100, "depthCm": 60, "facing": "-y", "origin": { "x": 1000, "y": 190 }, "wall": "left", "geometry": "assumed", "note": "Назначение и размеры уточнить." },
+    { "number": 12, "kind": "zone", "title": "Зона 12", "widthCm": 100, "depthCm": 60, "facing": "-x", "origin": { "x": 4440, "y": 75 }, "wall": "far", "geometry": "assumed", "note": "Дальняя стена, по центру. Назначение и размеры уточнить." },
+    { "number": 13, "kind": "zone", "title": "Зона 13", "widthCm": 100, "depthCm": 60, "facing": "+y", "origin": { "x": 4300, "y": 0 }, "wall": "right", "geometry": "assumed", "note": "Правая стена, у дальнего конца. Назначение и размеры уточнить." },
+    { "number": 14, "kind": "zone", "title": "Зона 14", "widthCm": 100, "depthCm": 60, "facing": "+y", "origin": { "x": 4200, "y": 0 }, "wall": "right", "geometry": "assumed", "note": "Правая стена. Назначение и размеры уточнить." }
+  ]
+}
