@@ -6,7 +6,7 @@ import type { PositionIndex } from '../features/search/searchIndex';
 import { deriveFrom } from './derive';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
-export type Tab = 'warehouse' | 'report';
+export type Tab = 'warehouse' | 'analytics' | 'report';
 
 export interface Notice {
   kind: 'info' | 'error';
