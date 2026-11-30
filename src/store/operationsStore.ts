@@ -1,0 +1,81 @@
+import { create } from 'zustand';
+import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { downloadWorkbook } from '../domain/exportXlsx';
+import type { DerivedPosition, WarehouseEvent } from '../domain/events';
+
+const KEY_EVENTS = 'wms:events:v1';
+const KEY_OPERATOR = 'wms:operator:v1';
+
+async function persist(key: string, value: unknown): Promise<void> {
+  try {
+    await idbSet(key, value);
+  } catch (err) {
+    console.error('IndexedDB: не удалось сохранить', key, err);
+  }
+}
+
+interface OperationsState {
+  events: WarehouseEvent[];
+  operator: string;
+  hydrated: boolean;
+  hydrate: () => Promise<void>;
+  addEvent: (event: WarehouseEvent) => void;
+  undoLastEvent: () => WarehouseEvent | undefined;
+  clearEvents: () => void;
+  setOperator: (name: string) => void;
+  exportXlsx: (positions: readonly DerivedPosition[], filename?: string) => void;
+}
+
+export const useOperationsStore = create<OperationsState>()((set, get) => ({
+  events: [],
+  operator: '',
+  hydrated: false,
+
+  hydrate: async () => {
+    if (get().hydrated) return;
+    try {
+      const [events, operator] = await Promise.all([
+        idbGet<WarehouseEvent[]>(KEY_EVENTS),
+        idbGet<string>(KEY_OPERATOR),
+      ]);
+      set((s) => ({
+        events: s.events.length > 0 ? s.events : (events ?? []),
+        operator: s.operator || operator || '',
+        hydrated: true,
+      }));
+    } catch (err) {
+      console.error('IndexedDB: не удалось прочитать журнал', err);
+      set({ hydrated: true });
+    }
+  },
+
+  addEvent: (event) => {
+    const events = [...get().events, event];
+    set({ events });
+    void persist(KEY_EVENTS, events);
+  },
+
+  undoLastEvent: () => {
+    const { events } = get();
+    const last = events[events.length - 1];
+    if (!last) return undefined;
+    const next = events.slice(0, -1);
+    set({ events: next });
+    void persist(KEY_EVENTS, next);
+    return last;
+  },
+
+  clearEvents: () => {
+    set({ events: [] });
+    void persist(KEY_EVENTS, []);
+  },
+
+  setOperator: (operator) => {
+    set({ operator });
+    void persist(KEY_OPERATOR, operator);
+  },
+
+  exportXlsx: (positions, filename = 'sklad.xlsx') => {
+    downloadWorkbook(positions, get().events, filename);
+  },
+}));

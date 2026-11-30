@@ -19,6 +19,7 @@ export interface PositionLike {
   quantity: number;
   nomenclatureId: string | null;
   category: string | null;
+  raw?: unknown;
 }
 
 export const formatAddress = (rack: string, shelf: string, slot: number): string =>

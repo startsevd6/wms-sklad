@@ -1,0 +1,88 @@
+import { useEffect, useMemo } from 'react';
+import { useWarehouseStore } from './warehouseStore';
+import { useOperationsStore } from './operationsStore';
+import { adaptPositions } from '../domain/positionAdapter';
+import type { ParsedWorkbook, ResolvedMatch } from '../domain/types';
+import type { PositionLike } from '../domain/analytics';
+import {
+  applyEvents,
+  createEvent,
+  validateEvent,
+  type EventDraft,
+  type Snapshot,
+  type WarehouseEvent,
+} from '../domain/events';
+
+let baseCache: {
+  src: ParsedWorkbook | null;
+  links: Record<string, ResolvedMatch>;
+  base: PositionLike[];
+} | null = null;
+
+let snapCache: {
+  src: ParsedWorkbook | null;
+  links: Record<string, ResolvedMatch>;
+  events: readonly WarehouseEvent[];
+  snap: Snapshot;
+} | null = null;
+
+function baseFor(parsed: ParsedWorkbook | null, links: Record<string, ResolvedMatch>): PositionLike[] {
+  if (baseCache && baseCache.src === parsed && baseCache.links === links) return baseCache.base;
+  const positions = Array.isArray(parsed?.positions) ? parsed.positions : [];
+  const base = adaptPositions(positions, links, parsed?.catalog);
+  baseCache = { src: parsed, links, base };
+  return base;
+}
+
+/** Нереактивный доступ (для actions стора и обработчиков). */
+export function getEffectiveSnapshot(): Snapshot {
+  const { parsed, matchByNameKey } = useWarehouseStore.getState();
+  const events = useOperationsStore.getState().events;
+  if (
+    snapCache &&
+    snapCache.src === parsed &&
+    snapCache.links === matchByNameKey &&
+    snapCache.events === events
+  ) {
+    return snapCache.snap;
+  }
+  const snap = applyEvents(baseFor(parsed, matchByNameKey), events);
+  snapCache = { src: parsed, links: matchByNameKey, events, snap };
+  return snap;
+}
+
+/** Реактивный снимок для компонентов. */
+export function useEffectiveSnapshot(): Snapshot {
+  const parsed = useWarehouseStore((s) => s.parsed);
+  const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
+  const events = useOperationsStore((s) => s.events);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => getEffectiveSnapshot(), [parsed, matchByNameKey, events]);
+}
+
+/** Вызвать один раз в App: грузит журнал из IndexedDB и кладёт снимок в warehouseStore. */
+export function useSyncEffective(): Snapshot {
+  const snap = useEffectiveSnapshot();
+  useEffect(() => {
+    void useOperationsStore.getState().hydrate();
+  }, []);
+  useEffect(() => {
+    useWarehouseStore.setState({
+      effectivePositions: snap.positions,
+      effectiveByAddress: snap.byAddress,
+    });
+  }, [snap]);
+  return snap;
+}
+
+export type SubmitResult = { ok: true; event: WarehouseEvent } | { ok: false; error: string };
+
+/** Единая точка записи: создать событие → проверить на текущем снимке → добавить в журнал. */
+export function submitEvent(draft: EventDraft): SubmitResult {
+  const snap = getEffectiveSnapshot();
+  const event = createEvent(draft);
+  const error = validateEvent(snap.positions, event);
+  if (error) return { ok: false, error };
+  useOperationsStore.getState().addEvent(event);
+  return { ok: true, event };
+}

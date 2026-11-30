@@ -1,12 +1,13 @@
 import { create } from 'zustand';
-import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import { parseCanonicalAddress as parseAddress } from '../domain/address';
+import type { DerivedPosition } from '../domain/events';
+import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import { assertXlsxBuffer, parseWorkbook } from '../features/import/parseWorkbook';
 import type { PositionIndex } from '../features/search/searchIndex';
 import { deriveFrom } from './derive';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
-export type Tab = 'warehouse' | 'analytics' | 'report';
+export type Tab = 'warehouse' | 'operations' | 'analytics' | 'report';
 
 export interface Notice {
   kind: 'info' | 'error';
@@ -20,10 +21,16 @@ interface WarehouseState {
   notice: Notice | null;
   parsed: ParsedWorkbook | null;
   links: LinkMap;
+
   /* ── производное (пересчитывается в одном set вместе с источником) ── */
   matchByNameKey: Record<string, ResolvedMatch>;
   staleLinkKeys: string[];
   searchIndex: PositionIndex | null;
+
+  /* ── актуальный снимок с учётом журнала операций ── */
+  effectivePositions: DerivedPosition[];
+  effectiveByAddress: Map<string, DerivedPosition[]>;
+
   /* ── UI ── */
   tab: Tab;
   query: string;
@@ -76,6 +83,8 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
   matchByNameKey: {},
   staleLinkKeys: [],
   searchIndex: null,
+  effectivePositions: [],
+  effectiveByAddress: new Map(),
   tab: 'warehouse',
   query: '',
   selectedRack: 1,

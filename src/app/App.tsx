@@ -1,11 +1,12 @@
-import {useCallback, useEffect, useMemo} from 'react';
+import {useCallback, useEffect} from 'react';
 import {AnalyticsTab} from '../features/analytics/AnalyticsTab';
-import {adaptPositions} from '../domain/positionAdapter';
+import {OperationsTab} from '../features/operations/OperationsTab';
 import {ImportButton} from '../features/import/ImportButton';
 import {QualityReport} from '../features/import/QualityReport';
 import {RackView} from '../features/rack-view/RackView';
 import {SearchBar} from '../features/search/SearchBar';
 import {Warehouse3D} from '../features/warehouse-3d/Warehouse3D';
+import {useSyncEffective} from '../store/effective';
 import {useReportCounts} from '../store/selectors';
 import {useWarehouseStore} from '../store/warehouseStore';
 import '../shared/styles/tokens.css';
@@ -15,7 +16,6 @@ export function App() {
   const status = useWarehouseStore((s) => s.status);
   const init = useWarehouseStore((s) => s.init);
   const parsed = useWarehouseStore((s) => s.parsed);
-  const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const tab = useWarehouseStore((s) => s.tab);
   const setTab = useWarehouseStore((s) => s.setTab);
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
@@ -23,15 +23,12 @@ export function App() {
   const dismissNotice = useWarehouseStore((s) => s.dismissNotice);
   const counts = useReportCounts();
 
-  // Один раз при монтировании: восстановить сохранённую книгу или загрузить public/sklad.xlsx
+  // Синхронизирует журнал операций из IndexedDB и кладёт актуальный снимок в warehouseStore
+  const effective = useSyncEffective();
+
   useEffect(() => {
     void init();
   }, [init]);
-
-  const positions = useMemo(
-    () => (parsed ? adaptPositions(parsed.positions, matchByNameKey, parsed.catalog) : []),
-    [parsed, matchByNameKey],
-  );
 
   const openCell = useCallback(
     (address: string) => {
@@ -41,7 +38,7 @@ export function App() {
   );
 
   const sourceText = parsed
-    ? `${parsed.fileName}${parsed.source === 'default' ? ' (по умолчанию)' : ''} · позиций: ${parsed.stats.positions}`
+    ? `${parsed.fileName}${parsed.source === 'default' ? ' (по умолчанию)' : ''} · позиций: ${effective.positions.length}`
     : 'данные не загружены';
 
   return (
@@ -85,6 +82,13 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`app__tab${tab === 'operations' ? ' is-active' : ''}`}
+              onClick={() => setTab('operations')}
+            >
+              Операции
+            </button>
+            <button
+              type="button"
               className={`app__tab${tab === 'analytics' ? ' is-active' : ''}`}
               onClick={() => setTab('analytics')}
             >
@@ -114,7 +118,8 @@ export function App() {
                 <RackView/>
               </>
             )}
-            {tab === 'analytics' && <AnalyticsTab positions={positions} onOpenCell={openCell}/>}
+            {tab === 'operations' && <OperationsTab/>}
+            {tab === 'analytics' && <AnalyticsTab positions={effective.positions} onOpenCell={openCell}/>}
             {tab === 'report' && <QualityReport/>}
           </main>
         </>

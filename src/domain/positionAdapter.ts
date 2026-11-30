@@ -22,6 +22,7 @@ export function adaptPosition(p: Position, ctx?: AdaptContext): PositionLike {
     quantity: p.qtyMin ?? 0,
     nomenclatureId: catalogId,
     category: catItem?.category ?? null,
+    raw: p,
   };
 }
 
