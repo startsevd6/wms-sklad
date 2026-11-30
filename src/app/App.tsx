@@ -1,20 +1,24 @@
-import { useEffect } from 'react';
-import { ImportButton } from '../features/import/ImportButton';
-import { QualityReport } from '../features/import/QualityReport';
-import { RackView } from '../features/rack-view/RackView';
-import { SearchBar } from '../features/search/SearchBar';
-import { useReportCounts } from '../store/selectors';
-import { useWarehouseStore } from '../store/warehouseStore';
+import {useCallback, useEffect, useMemo} from 'react';
+import {AnalyticsTab} from '../features/analytics/AnalyticsTab';
+import {adaptPositions} from '../domain/positionAdapter';
+import {ImportButton} from '../features/import/ImportButton';
+import {QualityReport} from '../features/import/QualityReport';
+import {RackView} from '../features/rack-view/RackView';
+import {SearchBar} from '../features/search/SearchBar';
+import {Warehouse3D} from '../features/warehouse-3d/Warehouse3D';
+import {useReportCounts} from '../store/selectors';
+import {useWarehouseStore} from '../store/warehouseStore';
 import '../shared/styles/tokens.css';
 import './app.css';
-import { Warehouse3D } from "../features/warehouse-3d/Warehouse3D.tsx";
 
 export function App() {
   const status = useWarehouseStore((s) => s.status);
   const init = useWarehouseStore((s) => s.init);
   const parsed = useWarehouseStore((s) => s.parsed);
+  const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const tab = useWarehouseStore((s) => s.tab);
   const setTab = useWarehouseStore((s) => s.setTab);
+  const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const notice = useWarehouseStore((s) => s.notice);
   const dismissNotice = useWarehouseStore((s) => s.dismissNotice);
   const counts = useReportCounts();
@@ -23,6 +27,18 @@ export function App() {
   useEffect(() => {
     void init();
   }, [init]);
+
+  const positions = useMemo(
+    () => (parsed ? adaptPositions(parsed.positions, matchByNameKey, parsed.catalog) : []),
+    [parsed, matchByNameKey],
+  );
+
+  const openCell = useCallback(
+    (address: string) => {
+      selectAddress(address);
+    },
+    [selectAddress],
+  );
 
   const sourceText = parsed
     ? `${parsed.fileName}${parsed.source === 'default' ? ' (по умолчанию)' : ''} · позиций: ${parsed.stats.positions}`
@@ -35,8 +51,8 @@ export function App() {
           <h1 className="app__title">WMS · Адресный склад</h1>
           <span className="app__source">{sourceText}</span>
         </div>
-        {parsed && <SearchBar />}
-        <ImportButton />
+        {parsed && <SearchBar/>}
+        <ImportButton/>
       </header>
 
       {notice && (
@@ -69,6 +85,13 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`app__tab${tab === 'analytics' ? ' is-active' : ''}`}
+              onClick={() => setTab('analytics')}
+            >
+              Аналитика и размещение
+            </button>
+            <button
+              type="button"
               className={`app__tab${tab === 'report' ? ' is-active' : ''}`}
               onClick={() => setTab('report')}
             >
@@ -77,17 +100,22 @@ export function App() {
             </button>
           </nav>
           <main className="app__main">
-            {tab === 'warehouse' ? (
-                <>
-                  {/* 2. Выводим 3D-сцену склада с маршрутом над 2D-фасадом */}
-                  <div style={{ height: '420px', marginBottom: '16px', borderRadius: '8px', overflow: 'hidden', border: '1px solid var(--border, #dee2e6)' }}>
-                    <Warehouse3D />
-                  </div>
-                  <RackView />
-                </>
-            ) : (
-                <QualityReport />
+            {tab === 'warehouse' && (
+              <>
+                <div style={{
+                  height: '420px',
+                  marginBottom: '16px',
+                  borderRadius: '8px',
+                  overflow: 'hidden',
+                  border: '1px solid var(--border, #dee2e6)'
+                }}>
+                  <Warehouse3D/>
+                </div>
+                <RackView/>
+              </>
             )}
+            {tab === 'analytics' && <AnalyticsTab positions={positions} onOpenCell={openCell}/>}
+            {tab === 'report' && <QualityReport/>}
           </main>
         </>
       )}

@@ -1,0 +1,107 @@
+:root {
+    --an-bg: #f2f4f7;
+    --an-panel: #ffffff;
+    --an-head: #e9edf2;
+    --an-line: #c9d0d9;
+    --an-line-strong: #98a2b0;
+    --an-text: #1b2430;
+    --an-muted: #5b6676;
+    --an-accent: #1f4e79;
+    --an-high: #b42318;
+    --an-mid: #b45309;
+    --an-low: #6b7280;
+    --an-ok: #2f6f4f;
+}
+
+.an {
+    display: flex; flex-direction: column; gap: 12px; padding: 12px;
+    background: var(--an-bg); color: var(--an-text);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+.an *, .an-filters * { box-sizing: border-box; }
+.an-muted { color: var(--an-muted); }
+.an-label { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--an-muted); }
+.an-num { font-variant-numeric: tabular-nums; font-family: ui-monospace, Consolas, monospace; }
+
+/* KPI */
+.an-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.an-kpi { background: var(--an-panel); border: 1px solid var(--an-line); border-radius: 2px; padding: 8px 12px; }
+.an-kpi.warn { border-left: 3px solid var(--an-high); }
+.an-kpi-value { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* Панели */
+.an-panel { background: var(--an-panel); border: 1px solid var(--an-line); border-radius: 2px; min-width: 0; }
+.an-panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    padding: 8px 12px; background: var(--an-head); border-bottom: 1px solid var(--an-line);
+}
+.an-panel-head h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; }
+.an-cols { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .an-cols { grid-template-columns: 1fr; } }
+.an-empty { padding: 16px 12px; margin: 0; color: var(--an-muted); }
+
+/* Таблица-матрица */
+.an-scroll { overflow-x: auto; }
+.an-table { border-collapse: collapse; width: 100%; }
+.an-table th, .an-table td { border: 1px solid var(--an-line); padding: 2px 6px; text-align: center; white-space: nowrap; }
+.an-table thead th, .an-table tfoot th, .an-table tfoot td { background: var(--an-head); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; }
+.an-table tbody th { text-align: left; background: #fafbfc; font-family: ui-monospace, Consolas, monospace; }
+.an-table td:nth-last-child(-n+4) { text-align: right; }
+.an-tag { margin-left: 6px; padding: 0 4px; border: 1px solid var(--an-line-strong); font: 10px system-ui; color: var(--an-muted); text-transform: uppercase; }
+.an-heat { display: block; width: 100%; min-width: 30px; padding: 3px 0; border: 0; border-radius: 0; font: 12px ui-monospace, Consolas, monospace; cursor: pointer; }
+span.an-heat { cursor: default; }
+.an-heat.h0 { background: #fff; color: #9aa3af; }
+.an-heat.h1 { background: #e3ebf4; color: var(--an-text); }
+.an-heat.h2 { background: #c5d6e8; color: var(--an-text); }
+.an-heat.h3 { background: #8fb0d1; color: var(--an-text); }
+.an-heat.h4 { background: #4d7ba8; color: #fff; }
+button.an-heat:hover { outline: 2px solid var(--an-accent); outline-offset: -2px; }
+.an-bar { display: inline-block; vertical-align: middle; width: 70px; height: 8px; margin-right: 6px; background: #e3e7ec; }
+.an-bar > span { display: block; height: 100%; background: var(--an-accent); }
+
+/* Нарушения */
+.an-issues { list-style: none; margin: 0; padding: 0; }
+.an-issue { padding: 8px 12px; border-bottom: 1px solid var(--an-line); border-left: 3px solid var(--an-low); }
+.an-issue.sev-high { border-left-color: var(--an-high); }
+.an-issue.sev-medium { border-left-color: var(--an-mid); }
+.an-issue-top { display: flex; justify-content: space-between; gap: 8px; }
+.an-chips { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
+.an-chip {
+    padding: 1px 6px; background: #fff; border: 1px solid var(--an-line-strong); border-radius: 2px;
+    font: 12px ui-monospace, Consolas, monospace; color: var(--an-accent); cursor: pointer;
+}
+.an-chip:hover { background: var(--an-accent); color: #fff; border-color: var(--an-accent); }
+.an-link { padding: 0; border: 0; background: none; color: var(--an-accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.an-more { margin: 8px 12px; }
+
+/* Виджет размещения */
+.an-place-form { display: flex; gap: 8px; padding: 12px; }
+.an-grow { flex: 1; min-width: 0; }
+.an-narrow { width: 84px; }
+.an-status { margin: 0; padding: 8px 12px; border-top: 1px solid var(--an-line); border-bottom: 1px solid var(--an-line); background: #fafbfc; }
+.an-status.st-no-space { color: var(--an-high); }
+.an-matched, .an-primary, .an-alts { padding: 8px 12px; border-bottom: 1px solid var(--an-line); }
+.an-primary { border-left: 3px solid var(--an-ok); }
+.an-primary .an-chip { font-size: 15px; padding: 3px 10px; }
+.an-alts ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.an-alts li { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+
+/* Поля, кнопки, фильтры */
+.an-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; padding: 8px 0; color: var(--an-text); font: 13px system-ui, sans-serif; }
+.an-field { display: flex; flex-direction: column; gap: 2px; }
+.an-field > span { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--an-muted); }
+.an-field select, .an-field input {
+    height: 28px; padding: 0 8px; background: #fff; border: 1px solid var(--an-line-strong); border-radius: 2px; font: inherit; color: var(--an-text);
+}
+.an-field select:focus, .an-field input:focus { outline: 2px solid var(--an-accent); outline-offset: -1px; }
+.an-seg { display: inline-flex; }
+.an-seg button {
+    height: 28px; padding: 0 10px; background: #fff; border: 1px solid var(--an-line-strong); margin-left: -1px;
+    font: inherit; color: var(--an-text); cursor: pointer;
+}
+.an-seg button:first-child { margin-left: 0; border-radius: 2px 0 0 2px; }
+.an-seg button:last-child { border-radius: 0 2px 2px 0; }
+.an-seg button[aria-pressed="true"] { background: var(--an-accent); border-color: var(--an-accent); color: #fff; }
+.an-btn { height: 28px; padding: 0 12px; background: #fff; border: 1px solid var(--an-line-strong); border-radius: 2px; font: inherit; cursor: pointer; }
+.an-btn:hover { background: var(--an-head); }
+.an-count { color: var(--an-muted); align-self: center; }

@@ -1,6 +1,10 @@
-import { useId, useMemo, useState, type ChangeEvent, type KeyboardEvent } from 'react';
-import { useWarehouseStore } from '../../store/warehouseStore';
-import { useSearchHits } from './useSearchHits';
+import {useId, useMemo, useState, type ChangeEvent, type KeyboardEvent} from 'react';
+import {QuickFilters} from '../QuickFilters';
+import {listCategories} from '../../domain/analytics';
+import {adaptPosition, adaptPositions} from '../../domain/positionAdapter';
+import {usePositionPredicate} from '../../store/filterStore';
+import {useWarehouseStore} from '../../store/warehouseStore';
+import {useSearchHits} from './useSearchHits';
 import './search.css';
 
 const MAX_VISIBLE = 50;
@@ -10,15 +14,35 @@ export function SearchBar() {
   const setQuery = useWarehouseStore((s) => s.setQuery);
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const parsed = useWarehouseStore((s) => s.parsed);
+  const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const hits = useSearchHits();
+  const passes = usePositionPredicate();
 
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
 
-  const racksWithHits = useMemo(() => new Set(hits.map((h) => h.address.slice(0, 2))).size, [hits]);
-  const visible = hits.slice(0, MAX_VISIBLE);
-  // индекс активной строки не хранится «отдельно от данных»: подрезаем по длине списка при чтении
+  const catalogById = useMemo(
+    () => (parsed ? new Map(parsed.catalog.map((c) => [c.id, c])) : undefined),
+    [parsed],
+  );
+
+  const categories = useMemo(
+    () => (parsed ? listCategories(adaptPositions(parsed.positions, matchByNameKey, parsed.catalog)) : []),
+    [parsed, matchByNameKey],
+  );
+
+  const filteredHits = useMemo(() => {
+    if (!parsed) return hits;
+    const ctx = {matchByNameKey, catalogById};
+    return hits.filter((h) => {
+      const p = parsed.byAddress[h.address];
+      return p ? passes(adaptPosition(p, ctx)) : false;
+    });
+  }, [hits, parsed, matchByNameKey, catalogById, passes]);
+
+  const racksWithHits = useMemo(() => new Set(filteredHits.map((h) => h.address.slice(0, 2))).size, [filteredHits]);
+  const visible = filteredHits.slice(0, MAX_VISIBLE);
   const activeIdx = Math.min(active, Math.max(visible.length - 1, 0));
   const showList = open && query.trim().length > 0;
 
@@ -75,19 +99,22 @@ export function SearchBar() {
         />
         {query.trim() && (
           <span className="search__count" aria-live="polite">
-            {hits.length === 0
-              ? 'Ничего не найдено'
-              : `${hits.length} поз. · стеллажей: ${racksWithHits}`}
+          {filteredHits.length === 0
+            ? 'Ничего не найдено'
+            : `${filteredHits.length} поз. · стеллажей: ${racksWithHits}`}
           </span>
         )}
       </div>
+
+      {query.trim().length > 0 && (
+        <QuickFilters categories={categories} shown={filteredHits.length} total={hits.length}/>
+      )}
 
       {showList && (
         <ul
           className="search__list"
           id={listId}
           role="listbox"
-          // mousedown по списку не должен снимать фокус с input, иначе onBlur закроет список до click
           onMouseDown={(e) => e.preventDefault()}
         >
           {visible.length === 0 && <li className="search__empty">Нет совпадений</li>}
@@ -110,8 +137,9 @@ export function SearchBar() {
               </li>
             );
           })}
-          {hits.length > MAX_VISIBLE && (
-            <li className="search__more">Показано {MAX_VISIBLE} из {hits.length}. Уточните запрос — все совпадения подсвечены на стеллаже.</li>
+          {filteredHits.length > MAX_VISIBLE && (
+            <li className="search__more">Показано {MAX_VISIBLE} из {filteredHits.length}. Уточните запрос — все
+              совпадения подсвечены на стеллаже.</li>
           )}
         </ul>
       )}
