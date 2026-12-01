@@ -93,6 +93,8 @@ export interface LayoutRackSpec {
   x: number
   y: number
   rotation?: number
+  shelves?: string
+  shelfHeights?: number[]
 }
 
 export interface LayoutDefaultsSpec {
@@ -106,9 +108,6 @@ export interface LayoutDefaultsSpec {
 /** Строит функцию cellBox(address) по конфигу layout.json */
 export function createCellBox(racks: LayoutRackSpec[], defaults: LayoutDefaultsSpec): CellBoxFn {
   const byId = new Map(racks.map((r) => [r.id, r]))
-  const shelves = defaults.shelves
-  const shelfCount = shelves.length
-  const shelfH = defaults.height / shelfCount
   const slotW = defaults.width / defaults.slotsPerShelf
 
   return (address: string): Box | null => {
@@ -117,10 +116,12 @@ export function createCellBox(racks: LayoutRackSpec[], defaults: LayoutDefaultsS
     const rack = byId.get(parsed.rack)
     if (!rack) return null
 
+    const shelves = rack.shelves ?? defaults.shelves
+    const shelfHeights = rack.shelfHeights ?? shelves.split('').map(() => defaults.height / shelves.length)
     const shelfIdx = shelves.indexOf(parsed.shelf)
     if (shelfIdx < 0 || parsed.slot < 1 || parsed.slot > defaults.slotsPerShelf) return null
-
-    const z = (shelfCount - 1 - shelfIdx) * shelfH
+    const shelfH = shelfHeights[shelfIdx]!
+    const z = shelfHeights.slice(shelfIdx + 1).reduce((sum, height) => sum + height, 0)
     const offsetAlong = (parsed.slot - 1) * slotW
 
     // Левая стена (лицом вправо, слоты 1..32 идут от входа вглубь)

@@ -22,23 +22,30 @@ export interface CellBox {
 export function cellBox(rack: RackSpec, shelf: ShelfLetter, slot: number): CellBox {
   const widthCm = rack.widthMm / 10;
   const depthCm = rack.depthMm / 10;
-  const shelfCount = SHELF_LETTERS.length;
-
   const slotW = widthCm / SLOTS_PER_SHELF;
-  const pitch = rack.heightCm / shelfCount;
-
   const shelfIdx = SHELF_LETTERS.indexOf(shelf);
-  const rowFromBottom = SHELF_A_IS_TOP ? shelfCount - 1 - shelfIdx : shelfIdx;
+
+  // Границы заданы отдельно для фактической геометрии стеллажей 01–09.
+  // Массив идёт сверху вниз: A, B, C...
+  const shelfHeights = rack.number === 9
+    ? [40, 50, 50, 50, 50]
+    : rack.number >= 1 && rack.number <= 8
+      ? [40, 40, 40, 40, 40, 40]
+      : Array(SHELF_LETTERS.length).fill(rack.heightCm / SHELF_LETTERS.length);
+
+  const shelfHeight = shelfHeights[shelfIdx] ?? 0;
+  const y0 = SHELF_A_IS_TOP
+    ? shelfHeights.slice(shelfIdx + 1).reduce((sum, height) => sum + height, 0)
+    : shelfHeights.slice(0, shelfIdx).reduce((sum, height) => sum + height, 0);
 
   const x0 = (slot - 1) * slotW;
-  const y0 = rowFromBottom * pitch;
 
   return {
     x: [x0, x0 + slotW],
-    y: [y0, y0 + pitch],
+    y: [y0, y0 + shelfHeight],
     z: [0, depthCm],
-    center: { x: x0 + slotW / 2, y: y0 + pitch / 2, z: depthCm / 2 },
-    size: { w: slotW, h: pitch, d: depthCm },
-    volumeCm3: slotW * pitch * depthCm,
+    center: { x: x0 + slotW / 2, y: y0 + shelfHeight / 2, z: depthCm / 2 },
+    size: { w: slotW, h: shelfHeight, d: depthCm },
+    volumeCm3: slotW * shelfHeight * depthCm,
   };
 }

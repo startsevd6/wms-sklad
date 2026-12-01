@@ -33,8 +33,8 @@ export const QuantitySchema = z.object({
 }) satisfies z.ZodType<Quantity>;
 
 export const StockEntrySchema = z.object({
-  id: z.string().regex(/^stock:\d{2}-[A-M]-\d{2}$/),
-  address: z.string().regex(/^\d{2}-[A-M]-\d{2}$/),
+  id: z.string().regex(/^stock:\d{2}-[A-F]-\d{2}$/),
+  address: z.string().regex(/^\d{2}-[A-F]-\d{2}$/),
   location: z.object({
     rack: z.number().int().min(1),
     shelf: z.enum(SHELF_LETTERS),

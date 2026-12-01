@@ -71,8 +71,11 @@ export function RackGrid({ rack }: { rack: number }) {
 
   // Порядок строк сверху вниз (полка A — верхняя, пока SHELF_A_IS_TOP = true)
   const order = useMemo<ShelfLetter[]>(
-    () => (SHELF_A_IS_TOP ? [...SHELF_LETTERS] : [...SHELF_LETTERS].reverse()),
-    [],
+    () => {
+      const shelves = rack === 9 ? SHELF_LETTERS.filter((shelf) => shelf !== 'F') : [...SHELF_LETTERS];
+      return SHELF_A_IS_TOP ? shelves : shelves.reverse();
+    },
+    [rack],
   );
 
   const rows = useMemo<RowModel[]>(() => {

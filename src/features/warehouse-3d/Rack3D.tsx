@@ -112,7 +112,7 @@ function Rack3DImpl({
           z: outline.z,
           w: POST_SIZE,
           d: POST_SIZE,
-          h: outline.h,
+          h: Math.min(200, outline.h),
         })
         return (
           <mesh key={i} position={p.position} raycast={() => null}>
@@ -123,7 +123,7 @@ function Rack3DImpl({
       })}
 
       {/* Полки-плиты */}
-      {geo.shelves.map((s) => {
+      {geo.shelves.filter((s) => s.shelf !== shelves[shelves.length - 1]).map((s) => {
         const p = boxToThree({
           x: outline.x,
           y: outline.y,

@@ -3,7 +3,7 @@
 export const RACKS: readonly string[] = Array.from({length: 14}, (_, i) =>
   String(i + 1).padStart(2, '0'),
 );
-export const SHELVES: readonly string[] = 'ABCDEFGHIJKLM'.split('');
+export const SHELVES: readonly string[] = 'ABCDEF'.split('');
 export const SLOTS_PER_SHELF = 32;
 export const SLOTS_PER_RACK = SHELVES.length * SLOTS_PER_SHELF; // 416
 export const WORK_RACKS: readonly string[] = ['03', '04', '05', '06'];
@@ -29,7 +29,7 @@ export const formatAddress = (rack: string, shelf: string, slot: number): string
 export function parseAddress(
   address: string,
 ): { rack: string; shelf: string; slot: number } | null {
-  const m = /^(\d{1,2})-([A-Ma-m])-(\d{1,2})$/.exec(address.trim());
+  const m = /^(\d{1,2})-([A-Fa-f])-(\d{1,2})$/.exec(address.trim());
   if (!m) return null;
   return {rack: m[1]!.padStart(2, '0'), shelf: m[2]!.toUpperCase(), slot: Number(m[3])};
 }

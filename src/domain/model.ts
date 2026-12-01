@@ -19,11 +19,11 @@ export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 
 // ───────────────────────── Адресация ─────────────────────────
 
-/** Полки нумеруются СВЕРХУ ВНИЗ латинскими буквами (Help, п. 9): A — верхняя, M — нижняя. */
-export const SHELF_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M'] as const;
+/** Shelf letters run from top to bottom: A is the top shelf, F is the bottom shelf. */
+export const SHELF_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
 export type ShelfLetter = (typeof SHELF_LETTERS)[number];
 
-/** Разобранный адрес ячейки: стеллаж 1–14, полка A–M, позиция 1–32. */
+/** Parsed cell address: rack 1-14, shelf A-F, position 1-32. */
 export interface Address {
   readonly rack: number;
   readonly shelf: ShelfLetter;

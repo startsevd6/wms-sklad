@@ -6,6 +6,8 @@ import { matchStatus, rankCandidates } from '../src/features/import/matching';
 import { createCellBox } from '../src/features/warehouse-3d/geometry';
 import { buildRoute } from '../src/features/warehouse-3d/route';
 import { tokenizeForMatch } from '../src/shared/lib/normalize';
+import { cellBox as rackViewCellBox } from '../src/features/rack-view/geometry';
+import type { RackSpec } from '../src/domain/types';
 
 describe('address (src/domain/address.ts)', () => {
   it('форматирует и разбирает адреса в разных написаниях', () => {
@@ -67,6 +69,47 @@ describe('matching (src/features/import/matching.ts)', () => {
   });
 });
 
+describe('2D rack facade boundaries', () => {
+  const rack = (number: number): RackSpec => ({
+    number, model: null, depthMm: 500, widthMm: 1000, heightCm: 240, described: true,
+  });
+
+  it('uses 40 cm levels on racks 01-08', () => {
+    const a = rackViewCellBox(rack(1), 'A', 1);
+    const b = rackViewCellBox(rack(1), 'B', 1);
+    const f = rackViewCellBox(rack(1), 'F', 1);
+    expect(a.y).toEqual([200, 240]);
+    expect(b.y).toEqual([160, 200]);
+    expect(f.y).toEqual([0, 40]);
+  });
+
+  it('uses independent 50 cm boundaries on rack 09 and a 40 cm roof', () => {
+    const a = rackViewCellBox(rack(9), 'A', 1);
+    const b = rackViewCellBox(rack(9), 'B', 1);
+    const e = rackViewCellBox(rack(9), 'E', 1);
+    expect(a.y).toEqual([200, 240]);
+    expect(b.y).toEqual([150, 200]);
+    expect(e.y).toEqual([0, 50]);
+  });
+});
+
+describe('rack layout dimensions', () => {
+  it('uses six 40 cm levels on racks 01-08 and five levels on rack 09', () => {
+    const cellBox = createCellBox(layoutJson.racks, layoutJson.rackDefaults);
+    const top = cellBox('01-A-01')!;
+    const second = cellBox('01-B-01')!;
+    const bottom = cellBox('01-F-01')!;
+    expect(top.z).toBeCloseTo(200);
+    expect(top.h).toBeCloseTo(40);
+    expect(second.z + second.h).toBeCloseTo(200);
+    expect(bottom.z).toBeCloseTo(0);
+    expect(cellBox('09-F-01')).toBeNull();
+    expect(cellBox('09-E-01')?.h).toBeCloseTo(50);
+    expect(cellBox('09-A-01')?.z).toBeCloseTo(200);
+    expect(cellBox('09-A-01')?.h).toBeCloseTo(40);
+  });
+});
+
 describe('3D geometry & route (П-образный зал)', () => {
   const cellBox = createCellBox(layoutJson.racks, layoutJson.rackDefaults);
 
@@ -77,12 +120,12 @@ describe('3D geometry & route (П-образный зал)', () => {
     expect(last).not.toBeNull();
     expect(first.d).toBeCloseTo(3.125);
     expect(last.y + last.d - first.y).toBeCloseTo(100);
-    expect(first.z + first.h).toBeCloseTo(200);
+    expect(first.z + first.h).toBeCloseTo(240);
   });
 
   it('на правой стене (07–09) позиции растут от дальней стены ко входу', () => {
-    const p1 = cellBox('07-M-01')!;
-    const p32 = cellBox('07-M-32')!;
+    const p1 = cellBox('07-F-01')!;
+    const p32 = cellBox('07-F-32')!;
     expect(p1.y).toBeGreaterThan(p32.y);
     expect(p1.z).toBeCloseTo(0);
   });

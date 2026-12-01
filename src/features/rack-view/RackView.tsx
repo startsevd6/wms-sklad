@@ -52,12 +52,13 @@ export function RackView() {
   if (!parsed) return null;
   const spec = parsed.racks[selectedRack - 1];
   const activeColor = RACK_COLORS[spec.number] ?? '#ADB5BD';
+  const shelfCount = spec.number === 9 ? 5 : SHELF_LETTERS.length;
 
   return (
     <div className="rack-view">
       <section className="rack-view__main">
         <nav className="rack-tabs" aria-label="Стеллажи">
-          {parsed.racks.map((r) => {
+          {parsed.racks.filter((r) => r.number <= 9).map((r) => {
             const hitCount = hitsByRack.get(r.number) ?? 0;
             const filled = positionsByRack.get(r.number) ?? 0;
             const isActive = r.number === selectedRack;
@@ -117,7 +118,7 @@ export function RackView() {
           <span className="muted">
             {spec.model ? `${spec.model} · ` : ''}
             {spec.depthMm}×{spec.widthMm} мм
-            {spec.described ? '' : ' (по умолчанию)'} · {SHELF_LETTERS.length} полок × {SLOTS_PER_SHELF} позиций ·{' '}
+            {spec.described ? '' : ' (по умолчанию)'} · {shelfCount} полок × {SLOTS_PER_SHELF} позиций ·{' '}
             вид спереди, полка {SHELF_A_IS_TOP ? 'A — верхняя' : 'A — нижняя'}
           </span>
         </header>

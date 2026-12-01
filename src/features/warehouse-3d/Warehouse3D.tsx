@@ -16,12 +16,11 @@ interface LayoutConfig {
     entrance: { wall: string; y: number; width: number }
     columns: { id: string; x: number; y: number; w: number; d: number; h: number }[]
     rackDefaults: { width: number; depth: number; height: number; shelves: string; slotsPerShelf: number }
-    racks: { id: string; zone: string; color: string; x: number; y: number; rotation?: number }[]
+    racks: { id: string; zone: string; color: string; x: number; y: number; rotation?: number; shelves?: string; shelfHeights?: number[] }[]
 }
 
 const layout = layoutJson as LayoutConfig
 const cellBox = createCellBox(layout.racks, layout.rackDefaults)
-const SHELVES = layout.rackDefaults.shelves.split('')
 const SLOTS = layout.rackDefaults.slotsPerShelf
 const WALL = 10 // см, толщина стен
 const WALL_H = 30 // см, высота «бортика»
@@ -162,7 +161,7 @@ export function Warehouse3D() {
             rackId={r.id}
             label={r.zone}
             color={r.color}
-            shelves={SHELVES}
+            shelves={(r.shelves ?? layout.rackDefaults.shelves).split('')}
             slotsPerShelf={SLOTS}
             cellBox={cellBox}
             selectedAddress={r.id === selectedRackId ? selectedAddress : null}
