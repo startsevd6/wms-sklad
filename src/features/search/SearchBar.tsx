@@ -1,7 +1,7 @@
 import {useId, useMemo, useState, type ChangeEvent, type KeyboardEvent} from 'react';
 import {QuickFilters} from '../QuickFilters';
 import {listCategories} from '../../domain/analytics';
-import {adaptPosition, adaptPositions} from '../../domain/positionAdapter';
+import {useEffectiveSnapshot} from '../../store/effective';
 import {usePositionPredicate} from '../../store/filterStore';
 import {useWarehouseStore} from '../../store/warehouseStore';
 import {useSearchHits} from './useSearchHits';
@@ -14,7 +14,7 @@ export function SearchBar() {
   const setQuery = useWarehouseStore((s) => s.setQuery);
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const parsed = useWarehouseStore((s) => s.parsed);
-  const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
+  const snapshot = useEffectiveSnapshot();
   const hits = useSearchHits();
   const passes = usePositionPredicate();
 
@@ -22,24 +22,19 @@ export function SearchBar() {
   const [active, setActive] = useState(0);
   const listId = useId();
 
-  const catalogById = useMemo(
-    () => (parsed ? new Map(parsed.catalog.map((c) => [c.id, c])) : undefined),
-    [parsed],
-  );
-
   const categories = useMemo(
-    () => (parsed ? listCategories(adaptPositions(parsed.positions, matchByNameKey, parsed.catalog)) : []),
-    [parsed, matchByNameKey],
+    () => (parsed ? listCategories(snapshot.positions) : []),
+    [parsed, snapshot],
   );
 
   const filteredHits = useMemo(() => {
     if (!parsed) return hits;
-    const ctx = {matchByNameKey, catalogById};
+    const byAddress = new Map(snapshot.positions.map((p) => [p.address, p]));
     return hits.filter((h) => {
-      const p = parsed.byAddress[h.address];
-      return p ? passes(adaptPosition(p, ctx)) : false;
+      const p = byAddress.get(h.address);
+      return p ? passes(p) : false;
     });
-  }, [hits, parsed, matchByNameKey, catalogById, passes]);
+  }, [hits, parsed, snapshot, passes]);
 
   const racksWithHits = useMemo(() => new Set(filteredHits.map((h) => h.address.slice(0, 2))).size, [filteredHits]);
   const visible = filteredHits.slice(0, MAX_VISIBLE);
@@ -119,7 +114,7 @@ export function SearchBar() {
         >
           {visible.length === 0 && <li className="search__empty">Нет совпадений</li>}
           {visible.map((hit, i) => {
-            const p = parsed?.byAddress[hit.address];
+            const p = snapshot.positions.find((item) => item.address === hit.address);
             if (!p) return null;
             return (
               <li
@@ -133,7 +128,7 @@ export function SearchBar() {
               >
                 <span className="search__addr mono">{p.address}</span>
                 <span className="search__name">{p.name}</span>
-                <span className="search__qty mono">{p.qtyRaw ?? '—'}</span>
+                <span className="search__qty mono">{p.quantity ?? '—'}</span>
               </li>
             );
           })}

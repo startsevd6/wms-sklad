@@ -25,6 +25,7 @@ const RACK_COLORS: Record<number, string> = {
 
 export function RackView() {
   const parsed = useWarehouseStore((s) => s.parsed);
+  const effectivePositions = useWarehouseStore((s) => s.effectivePositions);
   const selectedRack = useWarehouseStore((s) => s.selectedRack);
   const selectRack = useWarehouseStore((s) => s.selectRack);
   const hits = useSearchHits();
@@ -41,9 +42,12 @@ export function RackView() {
 
   const positionsByRack = useMemo(() => {
     const map = new Map<number, number>();
-    if (parsed) for (const p of parsed.positions) map.set(p.rack, (map.get(p.rack) ?? 0) + 1);
+    for (const p of effectivePositions) {
+      const rack = Number(p.rack);
+      map.set(rack, (map.get(rack) ?? 0) + 1);
+    }
     return map;
-  }, [parsed]);
+  }, [effectivePositions]);
 
   if (!parsed) return null;
   const spec = parsed.racks[selectedRack - 1];

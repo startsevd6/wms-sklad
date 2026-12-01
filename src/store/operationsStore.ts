@@ -38,11 +38,16 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
         idbGet<WarehouseEvent[]>(KEY_EVENTS),
         idbGet<string>(KEY_OPERATOR),
       ]);
-      set((s) => ({
-        events: s.events.length > 0 ? s.events : (events ?? []),
-        operator: s.operator || operator || '',
-        hydrated: true,
-      }));
+      set((s) => {
+        const savedEvents = events ?? [];
+        const savedIds = new Set(savedEvents.map((event) => event.id));
+        const pendingEvents = s.events.filter((event) => !savedIds.has(event.id));
+        return {
+          events: [...savedEvents, ...pendingEvents],
+          operator: s.operator || operator || '',
+          hydrated: true,
+        };
+      });
     } catch (err) {
       console.error('IndexedDB: не удалось прочитать журнал', err);
       set({ hydrated: true });

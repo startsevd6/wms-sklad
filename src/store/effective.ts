@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react';
 import { useWarehouseStore } from './warehouseStore';
 import { useOperationsStore } from './operationsStore';
 import { adaptPositions } from '../domain/positionAdapter';
+import { createPositionIndex } from '../features/search/searchIndex';
 import type { ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import type { PositionLike } from '../domain/analytics';
 import {
@@ -67,9 +68,11 @@ export function useSyncEffective(): Snapshot {
     void useOperationsStore.getState().hydrate();
   }, []);
   useEffect(() => {
+    const { parsed, matchByNameKey } = useWarehouseStore.getState();
     useWarehouseStore.setState({
       effectivePositions: snap.positions,
       effectiveByAddress: snap.byAddress,
+      ...(parsed ? { searchIndex: createPositionIndex(parsed, matchByNameKey, snap.positions) } : {}),
     });
   }, [snap]);
   return snap;

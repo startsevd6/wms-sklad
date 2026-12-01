@@ -1,7 +1,7 @@
 import { memo, useMemo, type KeyboardEvent } from 'react';
 import { SHELF_A_IS_TOP, SHELF_LETTERS, SLOTS_PER_SHELF, type ShelfLetter } from '../../domain/constants';
 import { formatAddress, parseCanonicalAddress as parseAddress } from '../../domain/address';
-import type { Position } from '../../domain/types';
+import type { DerivedPosition } from '../../domain/events';
 import { useSearchHits } from '../search/useSearchHits';
 import { useWarehouseStore } from '../../store/warehouseStore';
 
@@ -46,7 +46,7 @@ const Cell = memo(function Cell({ address, filled, hit, selected, unlinked, labe
 
 interface RowModel {
   shelf: ShelfLetter;
-  cells: { address: string; slot: number; pos: Position | null }[];
+  cells: { address: string; slot: number; pos: DerivedPosition | null }[];
   filledCount: number;
 }
 
@@ -61,6 +61,7 @@ const SLOTS = Array.from({ length: SLOTS_PER_SHELF }, (_, i) => i + 1);
 
 export function RackGrid({ rack }: { rack: number }) {
   const parsed = useWarehouseStore((s) => s.parsed);
+  const effectiveByAddress = useWarehouseStore((s) => s.effectiveByAddress);
   const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const selectedAddress = useWarehouseStore((s) => s.selectedAddress);
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
@@ -78,11 +79,11 @@ export function RackGrid({ rack }: { rack: number }) {
     return order.map((shelf) => {
       const cells = SLOTS.map((slot) => {
         const address = formatAddress(rack, shelf, slot);
-        return { address, slot, pos: parsed?.byAddress[address] ?? null };
+        return { address, slot, pos: effectiveByAddress.get(address)?.[0] ?? null };
       });
       return { shelf, cells, filledCount: cells.filter((c) => c.pos).length };
     });
-  }, [order, parsed, rack]);
+  }, [order, effectiveByAddress, rack]);
 
   if (!parsed) return null;
 
@@ -143,8 +144,9 @@ function RowFragment({ row, hitSet, selectedAddress, matchByNameKey, onSelect }:
     <>
       <div className="rack-grid__shelf-label mono">{row.shelf}</div>
       {row.cells.map(({ address, pos }) => {
-        const status = pos ? matchByNameKey[pos.nameKey]?.status : undefined;
-        const label = pos ? `${address} · ${pos.name} · ${pos.qtyRaw ?? 'нет кол-ва'}` : `${address} · пусто`;
+        const nameKey = (pos?.raw as { nameKey?: string } | undefined)?.nameKey;
+        const status = nameKey ? matchByNameKey[nameKey]?.status : undefined;
+        const label = pos ? `${address} · ${pos.name} · ${pos.quantity ?? 'нет кол-ва'}` : `${address} · пусто`;
         return (
           <Cell
             key={address}

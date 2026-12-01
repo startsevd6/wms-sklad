@@ -11,6 +11,7 @@ export const WORK_RACKS: readonly string[] = ['03', '04', '05', '06'];
 /** Минимальный вид позиции, который нужен аналитике. Из парсера приводится адаптером. */
 export interface PositionLike {
   id: string;
+  address?: string;
   rack: string; // '01'..'14'
   shelf: string; // 'A'..'M'
   slot: number; // 1..32

@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
 import { parseCanonicalAddress as parseAddress } from '../../domain/address';
-import type { MatchStatus, Position } from '../../domain/types';
+import type { MatchStatus, ResolvedMatch } from '../../domain/types';
+import type { DerivedPosition } from '../../domain/events';
+import { useEffectiveSnapshot } from '../../store/effective';
 import { formatCm, formatInt, formatRange, type QtySum } from '../../shared/lib/format';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { cellBox } from './geometry';
@@ -12,13 +13,16 @@ const STATUS_LABEL: Record<MatchStatus, string> = {
   none: 'Нет связи с номенклатурой',
 };
 
-function sumQty(list: Position[]): QtySum {
+function sumQty(list: DerivedPosition[]): QtySum {
   const sum: QtySum = { min: 0, max: 0, unknown: 0 };
   for (const p of list) {
-    if (p.qtyMin === null || p.qtyMax === null) sum.unknown++;
-    else {
-      sum.min += p.qtyMin;
-      sum.max += p.qtyMax;
+    const raw = p.raw as { qtyMin?: number | null; qtyMax?: number | null } | undefined;
+    if (p.origin === 'excel' && (((raw?.qtyMin == null || raw?.qtyMax == null) && p.quantity === 0) || p.touchedBy === null)) {
+      if (raw?.qtyMin == null || raw?.qtyMax == null) sum.unknown++;
+      else { sum.min += raw.qtyMin; sum.max += raw.qtyMax; }
+    } else {
+      sum.min += p.quantity;
+      sum.max += p.quantity;
     }
   }
   return sum;
@@ -31,22 +35,24 @@ function qtyText(sum: QtySum, unit: string): string {
 
 export function PositionCard() {
   const parsed = useWarehouseStore((s) => s.parsed);
+  const snapshot = useEffectiveSnapshot();
   const address = useWarehouseStore((s) => s.selectedAddress);
   const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const openReportFor = useWarehouseStore((s) => s.openReportFor);
 
   const parsedAddress = address ? parseAddress(address) : null;
-  const position = address && parsed ? (parsed.byAddress[address] ?? null) : null;
-  const nameKey = position?.nameKey ?? null;
+  const position = address ? (snapshot.byAddress.get(address)?.[0] ?? null) : null;
+  const raw = position?.raw as { nameKey?: string; boxLabel?: string | null; src?: { sheet: string; nameCell: string; qtyCell: string | null; slotCell: string; boxCell: string | null }; qtyMin?: number | null; qtyMax?: number | null; qtyRaw?: string | null; unit?: string | null } | undefined;
+  const nameKey = raw?.nameKey ?? null;
 
   // «Где ещё лежит» и суммы: считаем только когда выбрана позиция
-  const related = useMemo(() => {
-    if (!parsed || !position) return null;
-    const all = (parsed.addressesByNameKey[position.nameKey] ?? []).map((a) => parsed.byAddress[a]);
-    const onShelf = all.filter((p) => p.rack === position.rack && p.shelf === position.shelf);
-    return { all, onShelf };
-  }, [parsed, position]);
+  const related = position ? {
+    all: snapshot.positions.filter((p) => p.itemKey === position.itemKey),
+  } : null;
+  const onShelf = related && position
+    ? related.all.filter((p) => p.rack === position.rack && p.shelf === position.shelf)
+    : [];
 
   if (!parsed) return null;
 
@@ -64,10 +70,10 @@ export function PositionCard() {
 
   const rackSpec = parsed.racks[parsedAddress.rack - 1];
   const box = cellBox(rackSpec, parsedAddress.shelf, parsedAddress.slot);
-  const match = nameKey ? matchByNameKey[nameKey] : undefined;
-  const catalogId = match?.catalogId ?? match?.suggestedId ?? null;
+  const match: ResolvedMatch | undefined = nameKey ? matchByNameKey[nameKey] : position?.nomenclatureId ? { status: 'confirmed', catalogId: position.nomenclatureId, suggestedId: null, score: 1 } : undefined;
+  const catalogId = position?.nomenclatureId ?? match?.catalogId ?? match?.suggestedId ?? null;
   const catalogItem = catalogId ? parsed.catalogById[catalogId] : null;
-  const unit = position?.unit ?? 'шт';
+  const unit = raw?.unit ?? 'шт';
 
   return (
     <aside className="card" aria-live="polite">
@@ -81,20 +87,18 @@ export function PositionCard() {
       {position && related ? (
         <>
           <h2 className="card__title">{position.name}</h2>
-          {position.boxLabel && <div className="tag">Упаковка: {position.boxLabel}</div>}
+          {raw?.boxLabel && <div className="tag">Упаковка: {raw.boxLabel}</div>}
 
           <dl className="kv">
             <dt>Остаток в ячейке</dt>
             <dd className="kv__strong">
-              {position.qtyMin === null || position.qtyMax === null
-                ? (position.qtyRaw ?? 'не указан')
-                : `${formatRange(position.qtyMin, position.qtyMax)} ${unit}`}
+              {position.origin === 'excel' && (((raw?.qtyMin == null || raw?.qtyMax == null) && position.quantity === 0) || position.touchedBy === null) ? (raw?.qtyMin == null || raw?.qtyMax == null ? (raw?.qtyRaw ?? 'не указано') : formatRange(raw.qtyMin, raw.qtyMax) + ' ' + unit) : formatRange(position.quantity, position.quantity) + ' ' + unit}
             </dd>
 
             <dt>Сумма по полке {parsedAddress.shelf}</dt>
             <dd>
-              {qtyText(sumQty(related.onShelf), unit)}
-              <span className="muted"> · ячеек: {related.onShelf.length}</span>
+              {qtyText(sumQty(onShelf), unit)}
+              <span className="muted"> · ячеек: {onShelf.length}</span>
             </dd>
 
             <dt>Всего на складе</dt>
@@ -183,22 +187,22 @@ export function PositionCard() {
         </p>
       </section>
 
-      {position && (
+      {position?.origin === 'excel' && (
         <section className="card__section">
           <h3 className="card__h3">Источник в Excel</h3>
           <dl className="kv">
             <dt>Лист</dt>
-            <dd className="mono">{position.src.sheet}</dd>
+            <dd className="mono">{(position.raw as { src?: { sheet: string } }).src?.sheet ?? '?'}</dd>
             <dt>Наименование</dt>
-            <dd className="mono">{position.src.nameCell}</dd>
+            <dd className="mono">{(position.raw as { src?: { nameCell: string } }).src?.nameCell ?? '?'}</dd>
             <dt>Количество</dt>
-            <dd className="mono">{position.src.qtyCell ?? '—'}</dd>
+            <dd className="mono">{raw?.src?.qtyCell ?? '—'}</dd>
             <dt>№ позиции</dt>
-            <dd className="mono">{position.src.slotCell}</dd>
-            {position.src.boxCell && (
+            <dd className="mono">{(position.raw as { src?: { slotCell: string } }).src?.slotCell ?? '?'}</dd>
+            {(position.raw as { src?: { boxCell: string | null } }).src?.boxCell && (
               <>
                 <dt>Коробка</dt>
-                <dd className="mono">{position.src.boxCell}</dd>
+                <dd className="mono">{(position.raw as { src?: { boxCell: string | null } }).src?.boxCell}</dd>
               </>
             )}
           </dl>

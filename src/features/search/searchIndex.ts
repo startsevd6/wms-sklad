@@ -1,5 +1,6 @@
 import MiniSearch from 'minisearch';
 import type { ParsedWorkbook, ResolvedMatch } from '../../domain/types';
+import type { PositionLike } from '../../domain/analytics';
 import { RACK_COUNT, SLOTS_PER_SHELF } from '../../domain/constants';
 import { normalizeText } from '../../shared/lib/normalize';
 
@@ -81,6 +82,7 @@ export function parseAddressQuery(query: string): AddressQuery | null {
 export function createPositionIndex(
   parsed: ParsedWorkbook,
   matchByNameKey: Record<string, ResolvedMatch>,
+  currentPositions?: readonly PositionLike[],
 ): PositionIndex {
   const mini = new MiniSearch<Doc>({
     idField: 'id',
@@ -96,19 +98,25 @@ export function createPositionIndex(
     },
   });
 
-  const docs: Doc[] = parsed.positions.map((p) => {
-    const match = matchByNameKey[p.nameKey];
-    const item =
-      match?.catalogId != null ? (parsed.catalogById[match.catalogId] ?? null) : null;
-    const barcode = item?.barcode ?? '';
+  const positions = currentPositions ?? parsed.positions.map((p) => ({
+    id: p.address, address: p.address, name: p.name, rack: String(p.rack).padStart(2, '0'),
+    shelf: p.shelf, slot: p.slot, barcode: '', quantity: p.qtyMin ?? 0,
+    nomenclatureId: null, category: null, raw: p,
+  }));
+  const docs: Doc[] = positions.map((p) => {
+    const raw = p.raw as { nameKey?: string } | undefined;
+    const match = raw?.nameKey ? matchByNameKey[raw.nameKey] : undefined;
+    const catalogId = p.nomenclatureId ?? match?.catalogId ?? null;
+    const item = catalogId != null ? (parsed.catalogById[catalogId] ?? null) : null;
+    const barcode = p.barcode || item?.barcode || '';
     return {
-      id: p.address,
+      id: ('address' in p && typeof p.address === 'string') ? p.address : p.id,
       name: p.name,
       catalogName: item?.name ?? '',
       // и «006517», и «6517» — сканер и человек вводят по-разному
       barcode: barcode ? `${barcode} ${barcode.replace(/^0+/, '')}` : '',
-      box: p.boxLabel ?? '',
-      address: p.address.toLowerCase(),
+      box: (p.raw as { boxLabel?: string | null } | undefined)?.boxLabel ?? '',
+      address: (('address' in p && typeof p.address === 'string') ? p.address : p.id).toLowerCase(),
     };
   });
   mini.addAll(docs);
@@ -120,12 +128,10 @@ export function createPositionIndex(
 
       const addr = parseAddressQuery(query);
       if (addr) {
-        const byAddress = parsed.positions
-          .filter(
-            (p) =>
-              p.rack === addr.rack && p.shelf === addr.shelf && (addr.slot === null || p.slot === addr.slot),
-          )
-          .map((p) => ({ address: p.address, score: 1 }));
+        const byAddress = positions
+          .filter((p) => p.rack === String(addr.rack).padStart(2, '0') && p.shelf === addr.shelf &&
+            (addr.slot === null || p.slot === addr.slot))
+          .map((p) => ({ address: ('address' in p && typeof p.address === 'string') ? p.address : p.id, score: 1 }));
         if (byAddress.length > 0) return byAddress;
         // пустая ячейка/полка — падаем в обычный поиск (вдруг это часть названия)
       }
