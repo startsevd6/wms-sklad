@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 /public/sklad.xlsx
 stats.html
+
+.vercel
+.env*
