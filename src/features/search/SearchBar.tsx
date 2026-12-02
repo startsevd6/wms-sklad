@@ -4,6 +4,7 @@ import {listCategories} from '../../domain/analytics';
 import {useEffectiveSnapshot} from '../../store/effective';
 import {usePositionPredicate} from '../../store/filterStore';
 import {useWarehouseStore} from '../../store/warehouseStore';
+import {Placement3DBadge} from '../warehouse-3d/Placement3DBadge';
 import {useSearchHits} from './useSearchHits';
 import './search.css';
 
@@ -127,7 +128,12 @@ export function SearchBar() {
                 onClick={() => pick(hit.address)}
               >
                 <span className="search__addr mono">{p.address}</span>
-                <span className="search__name">{p.name}</span>
+                <span className="search__name">
+                  {p.name}
+                  <span style={{ display: 'block', marginTop: 2 }}>
+                    <Placement3DBadge address={p.address} />
+                  </span>
+                </span>
                 <span className="search__qty mono">{p.quantity ?? '—'}</span>
               </li>
             );

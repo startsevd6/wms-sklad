@@ -1,5 +1,6 @@
 import { useDeferredValue, useMemo, useState } from 'react';
 import { buildIndex, normalizeName, suggestSlot } from '../../domain/analytics';
+import { placeableShelvesOf } from '../../config/physicalLayout';
 import {
   checkAddress,
   describeEvent,
@@ -47,7 +48,7 @@ export function ReceiveForm({ snapshot, operator, notify }: FormProps) {
   const deferred = useDeferredValue(itemText);
   const hint = useMemo(() => {
     if (!deferred.trim()) return null;
-    const r = suggestSlot(index, deferred, { slotsNeeded: 1 });
+    const r = suggestSlot(index, deferred, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
     return r.primary ? { address: r.primary.address, reason: r.primary.reason } : null;
   }, [index, deferred]);
 

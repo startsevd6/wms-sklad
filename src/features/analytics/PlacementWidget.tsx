@@ -1,5 +1,6 @@
 import {useDeferredValue, useMemo, useState} from 'react';
 import {suggestSlot, type Suggestion, type WarehouseIndex} from '../../domain/analytics';
+import {placeableShelvesOf} from '../../config/physicalLayout';
 
 interface Props {
   index: WarehouseIndex;
@@ -32,7 +33,7 @@ export function PlacementWidget({index, onOpenCell}: Props) {
     [index],
   );
   const result = useMemo(
-    () => suggestSlot(index, deferredQuery, {slotsNeeded}),
+    () => suggestSlot(index, deferredQuery, {slotsNeeded, shelvesOf: placeableShelvesOf}),
     [index, deferredQuery, slotsNeeded],
   );
 

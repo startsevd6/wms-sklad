@@ -2,6 +2,7 @@ import { memo, useMemo, type KeyboardEvent } from 'react';
 import { SHELF_A_IS_TOP, SHELF_LETTERS, SLOTS_PER_SHELF, type ShelfLetter } from '../../domain/constants';
 import { formatAddress, parseCanonicalAddress as parseAddress } from '../../domain/address';
 import type { DerivedPosition } from '../../domain/events';
+import { physicalLayout } from '../../config/physicalLayout';
 import { useSearchHits } from '../search/useSearchHits';
 import { useWarehouseStore } from '../../store/warehouseStore';
 
@@ -46,6 +47,8 @@ const Cell = memo(function Cell({ address, filled, hit, selected, unlinked, labe
 
 interface RowModel {
   shelf: ShelfLetter;
+  /** Есть ли такой уровень на физическом стеллаже (в layout.json). false — полка только в учёте. */
+  physical: boolean;
   cells: { address: string; slot: number; pos: DerivedPosition | null }[];
   filledCount: number;
 }
@@ -69,14 +72,14 @@ export function RackGrid({ rack }: { rack: number }) {
 
   const hitSet = useMemo(() => new Set(hits.map((h) => h.address)), [hits]);
 
+  // Фасад показывает УЧЁТНУЮ сетку (все 13 полок A–M): данные заказчика не должны пропадать из-за
+  // того, что на стеллаже физически меньше уровней. Какие полки есть в 3D — подсказываем в подписи строки.
   // Порядок строк сверху вниз (полка A — верхняя, пока SHELF_A_IS_TOP = true)
   const order = useMemo<ShelfLetter[]>(
-    () => {
-      const shelves = rack === 9 ? SHELF_LETTERS.filter((shelf) => shelf !== 'F') : [...SHELF_LETTERS];
-      return SHELF_A_IS_TOP ? shelves : shelves.reverse();
-    },
-    [rack],
+    () => (SHELF_A_IS_TOP ? [...SHELF_LETTERS] : [...SHELF_LETTERS].reverse()),
+    [],
   );
+  const physicalShelves = useMemo(() => physicalLayout.physicalShelves(rack), [rack]);
 
   const rows = useMemo<RowModel[]>(() => {
     return order.map((shelf) => {
@@ -84,9 +87,9 @@ export function RackGrid({ rack }: { rack: number }) {
         const address = formatAddress(rack, shelf, slot);
         return { address, slot, pos: effectiveByAddress.get(address)?.[0] ?? null };
       });
-      return { shelf, cells, filledCount: cells.filter((c) => c.pos).length };
+      return { shelf, physical: physicalShelves.includes(shelf), cells, filledCount: cells.filter((c) => c.pos).length };
     });
-  }, [order, effectiveByAddress, rack]);
+  }, [order, physicalShelves, effectiveByAddress, rack]);
 
   if (!parsed) return null;
 
@@ -145,7 +148,13 @@ interface RowFragmentProps {
 function RowFragment({ row, hitSet, selectedAddress, matchByNameKey, onSelect }: RowFragmentProps) {
   return (
     <>
-      <div className="rack-grid__shelf-label mono">{row.shelf}</div>
+      <div
+        className="rack-grid__shelf-label mono"
+        style={row.physical ? undefined : { opacity: 0.5 }}
+        title={row.physical ? undefined : `Уровень ${row.shelf} есть только в учёте (вне физической 3D-схемы)`}
+      >
+        {row.shelf}
+      </div>
       {row.cells.map(({ address, pos }) => {
         const nameKey = (pos?.raw as { nameKey?: string } | undefined)?.nameKey;
         const status = nameKey ? matchByNameKey[nameKey]?.status : undefined;

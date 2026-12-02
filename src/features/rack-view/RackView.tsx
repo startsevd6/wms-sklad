@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { SHELF_A_IS_TOP, SHELF_LETTERS, SLOTS_PER_SHELF } from '../../domain/constants';
+import { physicalLayout } from '../../config/physicalLayout';
 import { useSearchHits } from '../search/useSearchHits';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { PositionCard } from './PositionCard';
@@ -52,15 +53,18 @@ export function RackView() {
   if (!parsed) return null;
   const spec = parsed.racks[selectedRack - 1];
   const activeColor = RACK_COLORS[spec.number] ?? '#ADB5BD';
-  const shelfCount = spec.number === 9 ? 5 : SHELF_LETTERS.length;
+  // Учёт знает 13 полок A–M, а физически на стеллаже может стоять меньше (или стеллажа нет в 3D вовсе).
+  const physicalCount = physicalLayout.physicalShelves(spec.number).length;
+  const physicalNote = physicalCount > 0 ? `в 3D-схеме ${physicalCount}` : 'вне 3D-схемы';
 
   return (
     <div className="rack-view">
       <section className="rack-view__main">
         <nav className="rack-tabs" aria-label="Стеллажи">
-          {parsed.racks.filter((r) => r.number <= 9).map((r) => {
+          {parsed.racks.map((r) => {
             const hitCount = hitsByRack.get(r.number) ?? 0;
             const filled = positionsByRack.get(r.number) ?? 0;
+            const in3d = physicalLayout.hasRack(r.number);
             const isActive = r.number === selectedRack;
             const rackColor = RACK_COLORS[r.number] ?? '#ADB5BD';
             const cls = [
@@ -78,7 +82,7 @@ export function RackView() {
                 className={cls}
                 style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
                 aria-current={isActive ? 'true' : undefined}
-                title={`Стеллаж ${r.number}: позиций ${filled}${hitCount ? `, найдено ${hitCount}` : ''}`}
+                title={`Стеллаж ${r.number}: позиций ${filled}${hitCount ? `, найдено ${hitCount}` : ''}${in3d ? '' : ' · отсутствует на 3D-схеме помещения'}`}
                 onClick={() => selectRack(r.number)}
               >
               <span
@@ -92,6 +96,7 @@ export function RackView() {
                   }}
               />
                 <span className="mono">{String(r.number).padStart(2, '0')}</span>
+                {!in3d && <span aria-label="вне 3D-схемы" style={{ fontSize: 10, opacity: 0.7 }}>2D</span>}
                 {hitCount > 0 && <span className="rack-tab__badge">{hitCount}</span>}
               </button>
             );
@@ -118,7 +123,7 @@ export function RackView() {
           <span className="muted">
             {spec.model ? `${spec.model} · ` : ''}
             {spec.depthMm}×{spec.widthMm} мм
-            {spec.described ? '' : ' (по умолчанию)'} · {shelfCount} полок × {SLOTS_PER_SHELF} позиций ·{' '}
+            {spec.described ? '' : ' (по умолчанию)'} · {SHELF_LETTERS.length} полок × {SLOTS_PER_SHELF} позиций в учёте ({physicalNote}) ·{' '}
             вид спереди, полка {SHELF_A_IS_TOP ? 'A — верхняя' : 'A — нижняя'}
           </span>
         </header>

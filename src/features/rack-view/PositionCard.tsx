@@ -4,6 +4,7 @@ import type { DerivedPosition } from '../../domain/events';
 import { useEffectiveSnapshot } from '../../store/effective';
 import { formatCm, formatInt, formatRange, type QtySum } from '../../shared/lib/format';
 import { useWarehouseStore } from '../../store/warehouseStore';
+import { Placement3DBadge } from '../warehouse-3d/Placement3DBadge';
 import { cellBox } from './geometry';
 
 const STATUS_LABEL: Record<MatchStatus, string> = {
@@ -82,6 +83,11 @@ export function PositionCard() {
         <div className="muted">
           Стеллаж {String(parsedAddress.rack).padStart(2, '0')} · полка {parsedAddress.shelf} · позиция {parsedAddress.slot}
         </div>
+        {address && (
+          <div style={{ marginTop: 6 }}>
+            <Placement3DBadge address={address} />
+          </div>
+        )}
       </header>
 
       {position && related ? (
@@ -157,6 +163,12 @@ export function PositionCard() {
 
       <section className="card__section">
         <h3 className="card__h3">Координаты, см</h3>
+        {!box && (
+          <p className="muted card__note">
+            Координат нет: этой ячейки нет в физической 3D-схеме помещения, она существует только в учёте.
+          </p>
+        )}
+        {box && (<>
         <dl className="kv">
           <dt>Центр (X · Y · Z)</dt>
           <dd className="mono">
@@ -185,6 +197,7 @@ export function PositionCard() {
           Система координат стеллажа: X — слева направо, Y — от пола вверх, Z — от фасада вглубь.
           {rackSpec.described ? '' : ' Размеры стеллажа приняты по умолчанию.'}
         </p>
+        </>)}
       </section>
 
       {position?.origin === 'excel' && (

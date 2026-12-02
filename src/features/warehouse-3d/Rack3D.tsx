@@ -86,6 +86,8 @@ function Rack3DImpl({
   const selected = selectedAddress ? parseAddress(selectedAddress) : null
   const selectedShelf = selected ? geo.shelves.find((s) => s.shelf === selected.shelf) : undefined
   const isSelectedRack = selected !== null
+  // Адрес из учёта указывает на уровень, которого нет на физическом стеллаже (G–M).
+  const virtualLevel = isSelectedRack && !selectedShelf
 
   // Адрес ячейки под курсором: полка известна из меша, позиция — из точки пересечения.
   const addressAt = (s: ShelfGeo, e: Pick<ThreeEvent<MouseEvent>, 'point'>): string =>
@@ -165,9 +167,10 @@ function Rack3DImpl({
         )
       })}
 
-      {/* Выбранный стеллаж: рамка + подсветка полки */}
+      {/* Выбранный стеллаж: рамка + подсветка полки. Если выбранной полки нет физически
+          (уровень G–M из учёта), подсвечиваем стеллаж целиком — заметнее, чем тонкая рамка. */}
       {isSelectedRack && (
-        <Marker box={outline} color={COLORS.selected} opacity={0.04} grow={1.5} />
+        <Marker box={outline} color={COLORS.selected} opacity={virtualLevel ? 0.2 : 0.04} grow={virtualLevel ? 2 : 1.5} />
       )}
       {selectedShelf && (
         <Marker box={selectedShelf.box} color={COLORS.selected} opacity={0.18} grow={1} />
@@ -220,6 +223,7 @@ function Rack3DImpl({
             </span>
           )}
           {hover && <span style={{ fontWeight: 400 }}>{hover}</span>}
+          {virtualLevel && selected && <span style={{ fontWeight: 400 }}>уровень {selected.shelf} вне 3D</span>}
         </div>
       </Html>
 

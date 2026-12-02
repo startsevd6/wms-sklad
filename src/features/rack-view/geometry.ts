@@ -1,5 +1,6 @@
-import { SHELF_A_IS_TOP, SHELF_LETTERS, SLOTS_PER_SHELF, type ShelfLetter } from '../../domain/constants';
+import { SHELF_A_IS_TOP, SLOTS_PER_SHELF, type ShelfLetter } from '../../domain/constants';
 import type { RackSpec } from '../../domain/types';
+import { physicalLayout } from '../../config/physicalLayout';
 
 export interface CellBox {
   /** Границы ячейки в см, в системе координат стеллажа: X — слева направо, Y — от пола, Z — от фасада вглубь */
@@ -12,27 +13,23 @@ export interface CellBox {
 }
 
 /**
- * Геометрия ячейки. 32 позиции делят ширину полки поровну (по 1000 мм / 32 = 31.25 мм),
- * 13 полок делят высоту стеллажа поровну. Это модель «адресного пространства»,
- * а не замер реальных перегородок — так договорились на этапе проектирования.
+ * Геометрия ячейки в ФИЗИЧЕСКОМ стеллаже. 32 позиции делят ширину полки поровну (по 1000 мм / 32 = 31.25 мм).
+ * Высоты и набор полок берутся из layout.json (единый источник правды для 2D и 3D), а не дублируются здесь.
  *
- * Мировые координаты (с учётом положения стеллажа на плане) появятся вместе
- * с layout.json на этапе 3D-сцены.
+ * Возвращает null, если такой ячейки физически нет: стеллажа нет в схеме (10–14) или уровня нет
+ * на стеллаже (G–M). Учёт для таких адресов работает, но координат у них нет — не выдумываем их.
  */
-export function cellBox(rack: RackSpec, shelf: ShelfLetter, slot: number): CellBox {
+export function cellBox(rack: RackSpec, shelf: ShelfLetter, slot: number): CellBox | null {
+  const physical = physicalLayout.physicalShelves(rack.number);
+  const shelfHeights = physicalLayout.shelfHeights(rack.number);
+  const shelfIdx = physical.indexOf(shelf);
+  if (!shelfHeights || shelfIdx < 0) return null;
+
   const widthCm = rack.widthMm / 10;
   const depthCm = rack.depthMm / 10;
   const slotW = widthCm / SLOTS_PER_SHELF;
-  const shelfIdx = SHELF_LETTERS.indexOf(shelf);
 
-  // Границы заданы отдельно для фактической геометрии стеллажей 01–09.
   // Массив идёт сверху вниз: A, B, C...
-  const shelfHeights = rack.number === 9
-    ? [40, 50, 50, 50, 50]
-    : rack.number >= 1 && rack.number <= 8
-      ? [40, 40, 40, 40, 40, 40]
-      : Array(SHELF_LETTERS.length).fill(rack.heightCm / SHELF_LETTERS.length);
-
   const shelfHeight = shelfHeights[shelfIdx] ?? 0;
   const y0 = SHELF_A_IS_TOP
     ? shelfHeights.slice(shelfIdx + 1).reduce((sum, height) => sum + height, 0)

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { buildIndex, suggestSlot } from '../../domain/analytics';
+import { placeableShelvesOf } from '../../config/physicalLayout';
 import { checkAddress, describeEvent, parseQty } from '../../domain/events';
 import { submitEvent } from '../../store/effective';
 import { CellInput } from './CellInput';
@@ -26,7 +27,7 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
   const index = useMemo(() => buildIndex(snapshot.positions), [snapshot]);
   const hint = useMemo(() => {
     if (!item) return null;
-    const r = suggestSlot(index, item.name, { slotsNeeded: 1 });
+    const r = suggestSlot(index, item.name, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
     return r.primary ? { address: r.primary.address, reason: r.primary.reason } : null;
   }, [index, item]);
 

@@ -1,15 +1,14 @@
+import { SHELF_LETTERS, type ShelfLetter } from './constants';
 import {
-  SHELF_LETTERS,
   err,
   ok,
   type Address,
   type AddressLimits,
   type AddressString,
   type Result,
-  type ShelfLetter,
 } from './model';
 
-/** Размерность склада по умолчанию: стеллажи 01–14, полки A–F, позиции 1–32. */
+/** Размерность УЧЁТНОЙ сетки: стеллажи 01–14, полки A–M, позиции 1–32 (физическая 3D-геометрия — в layout.json). */
 export const DEFAULT_LIMITS: AddressLimits = {
   racks: 14,
   shelves: SHELF_LETTERS.length,
@@ -34,7 +33,7 @@ export function isShelfLetter(value: string): value is ShelfLetter {
   return (SHELF_LETTERS as readonly string[]).includes(value);
 }
 
-/** Приводит ввод к букве полки A–F или возвращает null. Принимает `a`, `А` (кириллица), ` b `. */
+/** Приводит ввод к букве полки A–M или возвращает null. Принимает `a`, `А` (кириллица), ` b `. */
 export function normalizeShelf(raw: unknown, limits: AddressLimits = DEFAULT_LIMITS): ShelfLetter | null {
   if (typeof raw !== 'string') return null;
   const upper = raw.trim().toUpperCase();

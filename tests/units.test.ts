@@ -74,19 +74,25 @@ describe('2D rack facade boundaries', () => {
     number, model: null, depthMm: 500, widthMm: 1000, heightCm: 240, described: true,
   });
 
+  it('returns null for levels and racks that do not exist physically (accounting-only cells)', () => {
+    expect(rackViewCellBox(rack(1), 'G', 1)).toBeNull();
+    expect(rackViewCellBox(rack(9), 'F', 1)).toBeNull();
+    expect(rackViewCellBox(rack(12), 'A', 1)).toBeNull();
+  });
+
   it('uses 40 cm levels on racks 01-08', () => {
-    const a = rackViewCellBox(rack(1), 'A', 1);
-    const b = rackViewCellBox(rack(1), 'B', 1);
-    const f = rackViewCellBox(rack(1), 'F', 1);
+    const a = rackViewCellBox(rack(1), 'A', 1)!;
+    const b = rackViewCellBox(rack(1), 'B', 1)!;
+    const f = rackViewCellBox(rack(1), 'F', 1)!;
     expect(a.y).toEqual([200, 240]);
     expect(b.y).toEqual([160, 200]);
     expect(f.y).toEqual([0, 40]);
   });
 
   it('uses independent 50 cm boundaries on rack 09 and a 40 cm roof', () => {
-    const a = rackViewCellBox(rack(9), 'A', 1);
-    const b = rackViewCellBox(rack(9), 'B', 1);
-    const e = rackViewCellBox(rack(9), 'E', 1);
+    const a = rackViewCellBox(rack(9), 'A', 1)!;
+    const b = rackViewCellBox(rack(9), 'B', 1)!;
+    const e = rackViewCellBox(rack(9), 'E', 1)!;
     expect(a.y).toEqual([200, 240]);
     expect(b.y).toEqual([150, 200]);
     expect(e.y).toEqual([0, 50]);

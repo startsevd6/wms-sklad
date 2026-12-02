@@ -2,13 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Canvas, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html } from '@react-three/drei'
 import layoutJson from '../../config/layout.json'
+import { classifyPlacement } from '../../config/physicalLayout'
 import { useWarehouseStore } from '../../store/warehouseStore'
 import { useSearchHits } from '../search/useSearchHits'
 import { CameraRig, type CameraRigHandle } from './CameraRig'
+import { Placement3DBadge } from './Placement3DBadge'
 import { Rack3D } from './Rack3D'
 import { RouteLine } from './RouteLine'
 import { boxToThree, CM, createCellBox, parseAddress, type Box } from './geometry'
-import { buildRoute } from './route'
+import { buildRoute, type RoutePlan } from './route'
 import { useSpeech } from './useSpeech'
 
 interface LayoutConfig {
@@ -45,15 +47,33 @@ export function Warehouse3D() {
 
   const { room, entrance } = layout
 
-  // Маршрут — производное значение: считаем useMemo из выбранного адреса, а не храним в state.
-  const plan = useMemo(() => {
-    if (!selectedAddress) return null
-    const cell = cellBox(selectedAddress)
-    const parsed = parseAddress(selectedAddress)
+  // Где выбранный адрес относительно ФИЗИЧЕСКОЙ схемы: в 3D / виртуальный уровень / стеллажа нет.
+  // Это производное значение (useMemo), а не state: источник правды — selectedAddress + layout.json.
+  const placement = useMemo(() => (selectedAddress ? classifyPlacement(selectedAddress) : null), [selectedAddress])
+
+  // Маршрут — тоже производное. Строим только к тому, что есть в 3D: к самой ячейке (in3d)
+  // или к стеллажу через верхнюю физическую полку (virtual-level). Для стеллажей 10–14 маршрута нет.
+  const plan = useMemo<RoutePlan | null>(() => {
+    if (!selectedAddress || !placement?.anchorAddress) return null
+    const cell = cellBox(placement.anchorAddress)
+    const parsed = parseAddress(placement.anchorAddress)
     if (!cell || !parsed) return null
     const zone = layout.racks.find((r) => r.id === parsed.rack)?.zone
-    return buildRoute({ room, entrance, address: selectedAddress, cell, zone, slotsPerShelf: SLOTS })
-  }, [selectedAddress, room, entrance])
+    const route = buildRoute({ room, entrance, address: placement.anchorAddress, cell, zone, slotsPerShelf: SLOTS })
+    if (!route || placement.kind === 'in3d') return route
+
+    // Виртуальный уровень: ведём к стеллажу, а последний шаг честно говорит, что такой полки на схеме нет.
+    const note = `Уровень ${placement.shelf} есть только в учёте, на физической схеме его нет. Подойдите к стеллажу и уточните место по таблице.`
+    const rackNum = Number(placement.rack)
+    return {
+      ...route,
+      address: selectedAddress,
+      steps: [
+        ...route.steps.slice(0, -1),
+        { text: note, speech: `Стеллаж ${rackNum}: этого уровня нет на физической схеме. Уточните место по таблице.` },
+      ],
+    }
+  }, [selectedAddress, placement, room, entrance])
 
   const { supported, speaking, hasRuVoice, speak, stop } = useSpeech()
 
@@ -81,7 +101,8 @@ export function Warehouse3D() {
     stop()
   }, [selectedAddress, stop])
 
-  const selectedRackId = selectedAddress ? (parseAddress(selectedAddress)?.rack ?? null) : null
+  // Стеллаж отсутствует на схеме (10–14) → в 3D ничего не выделяем: сцена остаётся «чистой».
+  const selectedRackId = placement && (placement.kind === 'in3d' || placement.kind === 'virtual-level') ? placement.rack : null
 
   const walls = useMemo<Box[]>(
     () => [
@@ -195,8 +216,9 @@ export function Warehouse3D() {
         </ToolButton>
       </div>
 
-      {/* Текст маршрута: дублирует озвучку (шумный склад, нет звука, нет русского голоса) */}
-      {plan && (
+      {/* Нижняя левая панель: пояснение «вне 3D-схемы» и текст маршрута.
+          Текст дублирует озвучку (шумный склад, нет звука, нет русского голоса). */}
+      {(plan || placement?.badge) && (
         <div
           style={{
             position: 'absolute',
@@ -204,22 +226,33 @@ export function Warehouse3D() {
             bottom: 8,
             zIndex: 10,
             maxWidth: 340,
-            padding: '8px 10px',
-            background: '#FFFFFF',
-            border: '1px solid #ADB5BD',
-            borderLeft: `4px solid ${COLORS.accent}`,
-            font: '400 12px/1.45 system-ui, sans-serif',
-            color: '#212529',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
           }}
         >
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>
-            Маршрут к {plan.address} · около {Math.max(1, Math.round(plan.walkCm / 100))} м
-          </div>
-          <ol style={{ margin: 0, paddingLeft: 18 }}>
-            {plan.steps.map((s, i) => (
-              <li key={i}>{s.text}</li>
-            ))}
-          </ol>
+          <Placement3DBadge address={selectedAddress} variant="plaque" />
+          {plan && (
+            <div
+              style={{
+                padding: '8px 10px',
+                background: '#FFFFFF',
+                border: '1px solid #ADB5BD',
+                borderLeft: `4px solid ${COLORS.accent}`,
+                font: '400 12px/1.45 system-ui, sans-serif',
+                color: '#212529',
+              }}
+            >
+              <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                Маршрут к {plan.address} · около {Math.max(1, Math.round(plan.walkCm / 100))} м
+              </div>
+              <ol style={{ margin: 0, paddingLeft: 18 }}>
+                {plan.steps.map((s, i) => (
+                  <li key={i}>{s.text}</li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
       )}
     </div>

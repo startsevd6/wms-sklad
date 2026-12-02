@@ -7,6 +7,8 @@
  *  - объекты неизменяемы по смыслу (readonly там, где это важно) — это упрощает Zustand и React.
  */
 
+import { SHELF_LETTERS, type ShelfLetter } from './constants';
+
 // ───────────────────────── Общие примитивы ─────────────────────────
 
 /** Результат операции, которая может «штатно» не получиться (без throw). */
@@ -19,11 +21,11 @@ export const err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 
 // ───────────────────────── Адресация ─────────────────────────
 
-/** Shelf letters run from top to bottom: A is the top shelf, F is the bottom shelf. */
-export const SHELF_LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'] as const;
-export type ShelfLetter = (typeof SHELF_LETTERS)[number];
+/** Единый источник правды о полках — `constants.ts` (A–M). Здесь только реэкспорт для legacy-слоя `ingest/`. */
+export { SHELF_LETTERS };
+export type { ShelfLetter };
 
-/** Parsed cell address: rack 1-14, shelf A-F, position 1-32. */
+/** Parsed cell address: rack 1-14, shelf A-M, position 1-32. */
 export interface Address {
   readonly rack: number;
   readonly shelf: ShelfLetter;

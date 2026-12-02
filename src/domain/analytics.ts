@@ -1,11 +1,14 @@
 // Чистая доменная логика: без React, Zustand и DOM. Легко тестировать.
+// Работает с УЧЁТНОЙ сеткой 01–14 / A–M / 1–32; физическая 3D-геометрия сюда не попадает.
 
-export const RACKS: readonly string[] = Array.from({length: 14}, (_, i) =>
+import { RACK_COUNT, SHELF_LETTERS } from './constants';
+
+export const RACKS: readonly string[] = Array.from({length: RACK_COUNT}, (_, i) =>
   String(i + 1).padStart(2, '0'),
 );
-export const SHELVES: readonly string[] = 'ABCDEF'.split('');
+export const SHELVES: readonly string[] = SHELF_LETTERS;
 export const SLOTS_PER_SHELF = 32;
-export const SLOTS_PER_RACK = SHELVES.length * SLOTS_PER_SHELF; // 416
+export const SLOTS_PER_RACK = SHELVES.length * SLOTS_PER_SHELF; // 13 × 32 = 416
 export const WORK_RACKS: readonly string[] = ['03', '04', '05', '06'];
 
 /** Минимальный вид позиции, который нужен аналитике. Из парсера приводится адаптером. */
@@ -29,7 +32,7 @@ export const formatAddress = (rack: string, shelf: string, slot: number): string
 export function parseAddress(
   address: string,
 ): { rack: string; shelf: string; slot: number } | null {
-  const m = /^(\d{1,2})-([A-Fa-f])-(\d{1,2})$/.exec(address.trim());
+  const m = /^(\d{1,2})-([A-Ma-m])-(\d{1,2})$/.exec(address.trim());
   if (!m) return null;
   return {rack: m[1]!.padStart(2, '0'), shelf: m[2]!.toUpperCase(), slot: Number(m[3])};
 }
@@ -297,6 +300,12 @@ export interface Suggestion {
 export interface SuggestOptions {
   slotsNeeded?: number;
   workRacks?: readonly string[];
+  /**
+   * Какие полки стеллажа реально существуют физически. Учёт знает 13 полок A–M, а на складе стоит
+   * 6 уровней (A–F), поэтому UI передаёт сюда resolver из physicalLayout — иначе система
+   * предложит «положить на полку K», которой нет. По умолчанию — вся учётная сетка.
+   */
+  shelvesOf?: ShelvesOf;
 }
 
 export interface SuggestResult {
@@ -351,8 +360,17 @@ function findGroup(index: WarehouseIndex, query: string): ItemGroup | undefined 
   return best;
 }
 
+/** Какие полки стеллажа можно предлагать для размещения. По умолчанию — вся учётная сетка A–M. */
+export type ShelvesOf = (rack: string) => readonly string[];
+const allShelves: ShelvesOf = () => SHELVES;
+
 /** Правило консолидации: рядом с уже лежащим товаром → та же полка → тот же стеллаж. */
-function consolidationCandidates(index: WarehouseIndex, group: ItemGroup, n: number): Suggestion[] {
+function consolidationCandidates(
+  index: WarehouseIndex,
+  group: ItemGroup,
+  n: number,
+  shelvesOf: ShelvesOf,
+): Suggestion[] {
   const out = new Map<string, Suggestion>();
   const push = (s: Suggestion) => {
     const prev = out.get(s.address);
@@ -363,27 +381,32 @@ function consolidationCandidates(index: WarehouseIndex, group: ItemGroup, n: num
     const where = `${c.rack}-${c.shelf}`;
     const tie = -c.size * 0.001; // при равенстве тянемся к самому большому блоку
     const range = `${pad2(c.start)}–${pad2(c.end)}`;
+    const placeable = shelvesOf(c.rack);
 
-    if (runFree(index, c.rack, c.shelf, c.end + 1, n)) {
-      push(makeSuggestion(c.rack, c.shelf, c.end + 1, n, 'adjacent',
-        `Сразу после блока этого товара на полке ${where} (слоты ${range}) — консолидация`, tie));
-    }
-    if (runFree(index, c.rack, c.shelf, c.start - n, n)) {
-      push(makeSuggestion(c.rack, c.shelf, c.start - n, n, 'adjacent',
-        `Сразу перед блоком этого товара на полке ${where} (слоты ${range}) — консолидация`, 0.1 + tie));
-    }
+    // Рядом с блоком предлагаем только если сама полка существует физически.
+    if (placeable.includes(c.shelf)) {
+      if (runFree(index, c.rack, c.shelf, c.end + 1, n)) {
+        push(makeSuggestion(c.rack, c.shelf, c.end + 1, n, 'adjacent',
+          `Сразу после блока этого товара на полке ${where} (слоты ${range}) — консолидация`, tie));
+      }
+      if (runFree(index, c.rack, c.shelf, c.start - n, n)) {
+        push(makeSuggestion(c.rack, c.shelf, c.start - n, n, 'adjacent',
+          `Сразу перед блоком этого товара на полке ${where} (слоты ${range}) — консолидация`, 0.1 + tie));
+      }
 
-    for (let s = 1; s + n - 1 <= SLOTS_PER_SHELF; s++) {
-      if (!runFree(index, c.rack, c.shelf, s, n)) continue;
-      const dist = s + n - 1 < c.start ? c.start - (s + n - 1) : s - c.end;
-      if (dist < 2) continue; // это уже "adjacent"
-      push(makeSuggestion(c.rack, c.shelf, s, n, 'same-shelf',
-        `Та же полка ${where}, ближайшее свободное место (через ${dist - 1} слот.)`, dist + tie));
+      for (let s = 1; s + n - 1 <= SLOTS_PER_SHELF; s++) {
+        if (!runFree(index, c.rack, c.shelf, s, n)) continue;
+        const dist = s + n - 1 < c.start ? c.start - (s + n - 1) : s - c.end;
+        if (dist < 2) continue; // это уже "adjacent"
+        push(makeSuggestion(c.rack, c.shelf, s, n, 'same-shelf',
+          `Та же полка ${where}, ближайшее свободное место (через ${dist - 1} слот.)`, dist + tie));
+      }
     }
 
     const ci = SHELVES.indexOf(c.shelf);
-    SHELVES.forEach((shelf, si) => {
-      if (shelf === c.shelf) return;
+    for (const shelf of placeable) {
+      if (shelf === c.shelf) continue;
+      const si = SHELVES.indexOf(shelf);
       let best: { s: number; dist: number } | null = null;
       for (let s = 1; s + n - 1 <= SLOTS_PER_SHELF; s++) {
         if (!runFree(index, c.rack, shelf, s, n)) continue;
@@ -394,7 +417,7 @@ function consolidationCandidates(index: WarehouseIndex, group: ItemGroup, n: num
         push(makeSuggestion(c.rack, shelf, best.s, n, 'same-rack',
           `Тот же стеллаж ${c.rack}, полка ${shelf}`, 100 + Math.abs(si - ci) * 10 + best.dist + tie));
       }
-    });
+    }
   }
   return [...out.values()].sort((a, b) => a.score - b.score);
 }
@@ -405,11 +428,12 @@ function workZoneCandidates(
   n: number,
   racks: readonly string[],
   limit: number,
+  shelvesOf: ShelvesOf,
 ): Suggestion[] {
   const out: Suggestion[] = [];
   let order = 0;
   for (const rack of racks) {
-    for (const shelf of SHELVES) {
+    for (const shelf of shelvesOf(rack)) {
       for (let s = 1; s + n - 1 <= SLOTS_PER_SHELF; s++) {
         if (runFree(index, rack, shelf, s, n)) {
           out.push(makeSuggestion(rack, shelf, s, n, 'work-zone',
@@ -430,6 +454,7 @@ export function suggestSlot(
 ): SuggestResult {
   const n = Math.max(1, Math.min(SLOTS_PER_SHELF, Math.floor(opts.slotsNeeded ?? 1)));
   const workRacks = opts.workRacks ?? WORK_RACKS;
+  const shelvesOf = opts.shelvesOf ?? allShelves;
   const zone = `${workRacks[0]}–${workRacks[workRacks.length - 1]}`;
   const query = queryOrName.trim();
 
@@ -444,7 +469,7 @@ export function suggestSlot(
       totalQty: group.totalQty,
       locations: [...new Set(group.positions.map((p) => formatAddress(p.rack, p.shelf, p.slot)))].sort(),
     };
-    const cand = consolidationCandidates(index, group, n);
+    const cand = consolidationCandidates(index, group, n, shelvesOf);
     if (cand.length > 0) {
       return {
         status: 'consolidate',
@@ -454,7 +479,7 @@ export function suggestSlot(
         alternatives: cand.slice(1, 4),
       };
     }
-    const work = workZoneCandidates(index, n, workRacks, 4);
+    const work = workZoneCandidates(index, n, workRacks, 4, shelvesOf);
     if (work.length > 0) {
       return {
         status: 'consolidate',
@@ -467,7 +492,7 @@ export function suggestSlot(
     return {status: 'no-space', message: 'Свободных мест не найдено.', matched, alternatives: []};
   }
 
-  const work = workZoneCandidates(index, n, workRacks, 4);
+  const work = workZoneCandidates(index, n, workRacks, 4, shelvesOf);
   if (work.length === 0) {
     return {status: 'no-space', message: `На рабочих стеллажах ${zone} нет места.`, alternatives: []};
   }
