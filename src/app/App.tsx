@@ -1,5 +1,6 @@
 import {useCallback, useEffect} from 'react';
 import {AnalyticsTab} from '../features/analytics/AnalyticsTab';
+import {EquipmentTab} from '../features/equipment/EquipmentTab';
 import {OperationsTab} from '../features/operations/OperationsTab';
 import {ImportButton} from '../features/import/ImportButton';
 import {QualityReport} from '../features/import/QualityReport';
@@ -82,6 +83,13 @@ export function App() {
             </button>
             <button
               type="button"
+              className={`app__tab${tab === 'equipment' ? ' is-active' : ''}`}
+              onClick={() => setTab('equipment')}
+            >
+              Оборудование
+            </button>
+            <button
+              type="button"
               className={`app__tab${tab === 'operations' ? ' is-active' : ''}`}
               onClick={() => setTab('operations')}
             >
@@ -116,6 +124,7 @@ export function App() {
               </div>
               <RackView/>
             </div>
+            {tab === 'equipment' && <EquipmentTab/>}
             {tab === 'operations' && <OperationsTab/>}
             {tab === 'analytics' && <AnalyticsTab positions={effective.positions} onOpenCell={openCell}/>}
             {tab === 'report' && <QualityReport/>}

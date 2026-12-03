@@ -8,7 +8,7 @@ import { deriveFrom } from './derive';
 import { useOperationsStore } from './operationsStore';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
-export type Tab = 'warehouse' | 'operations' | 'analytics' | 'report';
+export type Tab = 'warehouse' | 'equipment' | 'operations' | 'analytics' | 'report';
 
 export interface Notice {
   kind: 'info' | 'error';

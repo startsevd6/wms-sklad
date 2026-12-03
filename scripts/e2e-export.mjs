@@ -117,6 +117,34 @@ try {
   if (afterRejectedCount !== initialCount + 1) throw new Error('Несовместимая книга была загружена: ' + afterRejectedText);
   await page.screenshot({ path: path.join(outputDir, '03-incompatible-book-blocked.png'), fullPage: true });
 
+  stage = 'equipment-register';
+  await page.getByRole('button', { name: 'Оборудование', exact: true }).click();
+  await page.getByRole('heading', { name: 'Новое устройство' }).waitFor();
+  await page.getByLabel('Наименование *').fill('E2E маршрутизатор');
+  await page.getByLabel('Производитель').fill('Eltex');
+  await page.getByLabel('Модель').fill('ESR-1000');
+  await page.getByLabel('Серийный номер').fill('E2E-SN-0001');
+  await page.getByLabel('Состояние').selectOption('working');
+  await page.getByLabel('Ячейка хранения').selectOption('14-A-01');
+  await page.getByLabel('Примечание').fill('Проверка реестра оборудования');
+  await page.getByRole('button', { name: 'Добавить устройство' }).click();
+  const equipmentCard = page.locator('.equipment-card').filter({ hasText: 'E2E маршрутизатор' });
+  await equipmentCard.waitFor();
+  await equipmentCard.getByText('E2E-SN-0001').waitFor();
+  await equipmentCard.getByText('Eltex · ESR-1000').waitFor();
+  await page.screenshot({ path: path.join(outputDir, '05-equipment-register.png'), fullPage: true });
+
+  await page.getByLabel('Наименование *').fill('Дубликат устройства');
+  await page.getByLabel('Серийный номер').fill('e2e-sn-0001');
+  await page.getByRole('button', { name: 'Добавить устройство' }).click();
+  await page.getByRole('status').getByText(/серийным номером уже есть/i).waitFor();
+  if (await page.locator('.equipment-card').count() !== 1) throw new Error('Реестр допустил дублирующий серийный номер.');
+
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.getByRole('button', { name: 'Оборудование', exact: true }).click();
+  await page.locator('.equipment-card').filter({ hasText: 'E2E маршрутизатор' }).waitFor();
+  await page.locator('.equipment-card').getByText('E2E-SN-0001').waitFor();
+
   const stockRows = XLSX.utils.sheet_to_json(workbook.Sheets.Sklad, { header: 1, defval: null });
   if (!JSON.stringify(stockRows).includes('E2E тестовый модуль')) {
     throw new Error('Новая позиция не попала в исходную сетку Excel.');
@@ -154,6 +182,7 @@ try {
       'test-results/01-operation-completed.png',
       'test-results/02-reimported-history.png',
       'test-results/03-incompatible-book-blocked.png',
+      'test-results/05-equipment-register.png',
       'test-results/04-warehouse-3d.png',
     ],
   }, null, 2));
