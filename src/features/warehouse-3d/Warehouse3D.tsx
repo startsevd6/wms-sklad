@@ -138,7 +138,7 @@ export function Warehouse3D() {
         background: COLORS.background,
       }}
     >
-      <Canvas dpr={[1, 2]} camera={{ fov: 40, near: 0.1, far: 300, position: [midX, 22, midZ + 16] }}>
+      <Canvas dpr={[1, 2]} camera={{ fov: 40, near: 0.1, far: 300, position: [midX, 5, midZ + 7] }}>
         <color attach="background" args={[COLORS.background]} />
         <ambientLight intensity={0.9} />
         <directionalLight position={[10, 20, 10]} intensity={1.1} />

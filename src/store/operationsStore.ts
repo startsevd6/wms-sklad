@@ -2,9 +2,11 @@ import { create } from 'zustand';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import { downloadWorkbook } from '../domain/exportXlsx';
 import type { DerivedPosition, WarehouseEvent } from '../domain/events';
+import type { ParsedWorkbook } from '../domain/types';
 
 const KEY_EVENTS = 'wms:events:v1';
 const KEY_OPERATOR = 'wms:operator:v1';
+let hydration: Promise<void> | null = null;
 
 async function persist(key: string, value: unknown): Promise<void> {
   try {
@@ -22,8 +24,9 @@ interface OperationsState {
   addEvent: (event: WarehouseEvent) => void;
   undoLastEvent: () => WarehouseEvent | undefined;
   clearEvents: () => void;
+  replaceEvents: (events: WarehouseEvent[]) => void;
   setOperator: (name: string) => void;
-  exportXlsx: (positions: readonly DerivedPosition[], filename?: string) => void;
+  exportXlsx: (parsed: ParsedWorkbook, positions: readonly DerivedPosition[], filename?: string) => void;
 }
 
 export const useOperationsStore = create<OperationsState>()((set, get) => ({
@@ -33,25 +36,33 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
 
   hydrate: async () => {
     if (get().hydrated) return;
-    try {
-      const [events, operator] = await Promise.all([
-        idbGet<WarehouseEvent[]>(KEY_EVENTS),
-        idbGet<string>(KEY_OPERATOR),
-      ]);
-      set((s) => {
-        const savedEvents = events ?? [];
-        const savedIds = new Set(savedEvents.map((event) => event.id));
-        const pendingEvents = s.events.filter((event) => !savedIds.has(event.id));
-        return {
-          events: [...savedEvents, ...pendingEvents],
-          operator: s.operator || operator || '',
-          hydrated: true,
-        };
-      });
-    } catch (err) {
-      console.error('IndexedDB: не удалось прочитать журнал', err);
-      set({ hydrated: true });
-    }
+    if (hydration) return hydration;
+
+    hydration = (async () => {
+      try {
+        const [events, operator] = await Promise.all([
+          idbGet<WarehouseEvent[]>(KEY_EVENTS),
+          idbGet<string>(KEY_OPERATOR),
+        ]);
+        set((s) => {
+          const savedEvents = events ?? [];
+          const savedIds = new Set(savedEvents.map((event) => event.id));
+          const pendingEvents = s.events.filter((event) => !savedIds.has(event.id));
+          return {
+            events: [...savedEvents, ...pendingEvents],
+            operator: s.operator || operator || '',
+            hydrated: true,
+          };
+        });
+      } catch (err) {
+        console.error('IndexedDB: не удалось прочитать журнал', err);
+        set({ hydrated: true });
+      } finally {
+        hydration = null;
+      }
+    })();
+
+    await hydration;
   },
 
   addEvent: (event) => {
@@ -75,12 +86,17 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     void persist(KEY_EVENTS, []);
   },
 
+  replaceEvents: (events) => {
+    set({ events });
+    void persist(KEY_EVENTS, events);
+  },
+
   setOperator: (operator) => {
     set({ operator });
     void persist(KEY_OPERATOR, operator);
   },
 
-  exportXlsx: (positions, filename = 'sklad.xlsx') => {
-    downloadWorkbook(positions, get().events, filename);
+  exportXlsx: (parsed, positions, filename = 'sklad-obnovlennyy.xlsx') => {
+    downloadWorkbook(parsed.sourceBuffer, parsed.positions, positions, get().events, filename);
   },
 }));

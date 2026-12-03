@@ -143,6 +143,16 @@ export interface RejectedEvent {
   reason: string;
 }
 
+/** События из экспортированной книги уже отражены в её остатках и повторно не накатываются. */
+export function getUnappliedEvents(
+  events: readonly WarehouseEvent[],
+  embeddedEvents: readonly WarehouseEvent[],
+): WarehouseEvent[] {
+  if (embeddedEvents.length === 0) return [...events];
+  const appliedIds = new Set(embeddedEvents.map((event) => event.id));
+  return events.filter((event) => !appliedIds.has(event.id));
+}
+
 export interface Snapshot {
   positions: DerivedPosition[];
   byAddress: Map<string, DerivedPosition[]>;

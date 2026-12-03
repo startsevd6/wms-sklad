@@ -9,12 +9,14 @@
     "analyze": "vite build --mode analyze",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:e2e": "node scripts/e2e-export.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@types/three": "^0.187.0",
+    "fflate": "^0.8.3",
     "idb-keyval": "^6.3.0",
     "minisearch": "^7.2.0",
     "react": "^19.3.1",
@@ -30,9 +32,13 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.1.2",
     "oxlint": "^1.90.0",
+    "playwright": "^1.65.2",
     "rollup-plugin-visualizer": "^5.14.0",
     "typescript": "~7.0.2",
     "vite": "^8.3.6",
     "vitest": "^5.1.1"
+  },
+  "overrides": {
+    "cross-spawn": "^7.0.7"
   }
 }

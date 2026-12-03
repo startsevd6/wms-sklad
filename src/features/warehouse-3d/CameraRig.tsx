@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useRef, type ElementRef } from 'react'
+import { forwardRef, useEffect, useImperativeHandle, useRef, type ElementRef } from 'react'
 import { CameraControls } from '@react-three/drei'
 import { boxCenter, CM, pointToThree, type Vec3 } from './geometry'
 import type { RoutePlan } from './route'
@@ -30,13 +30,16 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
   ref,
 ) {
   const controls = useRef<ElementRef<typeof CameraControls>>(null)
+  const midX = (room.length / 2) * CM
+  const midZ = -(room.width / 2) * CM
+
+  useEffect(() => {
+    void controls.current?.setLookAt(midX, 5, midZ + 7, midX, 1.2, midZ, false)
+  }, [midX, midZ])
 
   useImperativeHandle(
     ref,
     () => {
-      const midX = (room.length / 2) * CM
-      const midZ = -(room.width / 2) * CM
-
       // enableTransition = true → плавный перелёт (время задаёт smoothTime), false → мгновенно.
       const go = (eye: Vec3, target: Vec3) => {
         void controls.current?.setLookAt(...eye, ...target, !prefersReducedMotion())
@@ -54,11 +57,11 @@ export const CameraRig = forwardRef<CameraRigHandle, CameraRigProps>(function Ca
             pointToThree(c),
           )
         },
-        overview: () => go([midX, 22, midZ + 16], [midX, 0, midZ]),
-        top: () => go([midX, 55, midZ + 0.01], [midX, 0, midZ]),
+        overview: () => go([midX, 5, midZ + 7], [midX, 1.2, midZ]),
+        top: () => go([midX, 8, midZ + 0.01], [midX, 0, midZ]),
       }
     },
-    [room.length, room.width],
+    [midX, midZ],
   )
 
   return (

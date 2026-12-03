@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { EVENT_LABEL, describeEvent, type Snapshot, type WarehouseEvent } from '../../domain/events';
 import { filterEvents } from '../../domain/history';
 import { useOperationsStore } from '../../store/operationsStore';
+import { useWarehouseStore } from '../../store/warehouseStore';
 import type { Notice } from './types';
 
 const SHOW = 200;
@@ -16,6 +17,13 @@ export function Journal({ snapshot, notify }: Props) {
   const undo = useOperationsStore((s) => s.undoLastEvent);
   const clear = useOperationsStore((s) => s.clearEvents);
   const exportXlsx = useOperationsStore((s) => s.exportXlsx);
+  const parsed = useWarehouseStore((s) => s.parsed);
+  const archivedEventIds = useMemo(
+    () => new Set(parsed?.embeddedEvents.map((event) => event.id) ?? []),
+    [parsed],
+  );
+  const lastEvent = events[events.length - 1];
+  const canUndo = Boolean(lastEvent && !archivedEventIds.has(lastEvent.id));
 
   // Отчёт по движениям за период (ТЗ 5.3): тип, даты и текст (товар, оператор, накладная, комментарий)
   const [type, setType] = useState<WarehouseEvent['type'] | ''>('');
@@ -28,16 +36,29 @@ export function Journal({ snapshot, notify }: Props) {
   const recent = useMemo(() => [...filtered].reverse().slice(0, SHOW), [filtered]);
 
   function onUndo() {
+    if (!canUndo) return;
     const e = undo();
     if (e) notify({ kind: 'ok', text: `Отменено: ${EVENT_LABEL[e.type]} — ${describeEvent(e)}` });
+  }
+
+  function onExport() {
+    if (!parsed) return;
+    try {
+      exportXlsx(parsed, snapshot.positions);
+      notify({ kind: 'ok', text: 'Обновлённая книга Excel подготовлена к скачиванию.' });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Неизвестная ошибка экспорта';
+      notify({ kind: 'err', text: `Не удалось сформировать Excel: ${message}` });
+    }
   }
 
   function onClear() {
     if (events.length === 0) return;
     if (
       window.confirm(
-        'Удалить весь журнал операций? Остатки вернутся к исходному Excel, история пропадёт безвозвратно. ' +
-          'Сначала скачайте обновлённый xlsx, если журнал ещё нужен.',
+        archivedEventIds.size > 0
+          ? 'Удалить историю из интерфейса? Остатки уже сохранены в загруженной книге, поэтому не изменятся. История будет удалена из приложения.'
+          : 'Удалить весь журнал операций? Остатки вернутся к исходному Excel, история пропадёт безвозвратно. Сначала скачайте обновлённый xlsx, если журнал ещё нужен.',
       )
     ) {
       clear();
@@ -59,13 +80,13 @@ export function Journal({ snapshot, notify }: Props) {
           Журнал операций · {isFiltered ? `${filtered.length} из ${events.length}` : events.length}
         </h3>
         <div className="op-head-actions">
-          <button type="button" className="an-btn" onClick={onUndo} disabled={events.length === 0}>
+          <button type="button" className="an-btn" onClick={onUndo} disabled={!canUndo}>
             Отменить последнее
           </button>
           <button type="button" className="an-btn" onClick={onClear} disabled={events.length === 0}>
             Очистить
           </button>
-          <button type="button" className="op-btn-primary" onClick={() => exportXlsx(snapshot.positions)}>
+          <button type="button" className="op-btn-primary" disabled={!parsed} onClick={onExport}>
             Скачать обновлённый sklad.xlsx
           </button>
         </div>

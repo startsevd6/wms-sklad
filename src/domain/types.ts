@@ -1,4 +1,5 @@
 import type { ShelfLetter } from './constants';
+import type { WarehouseEvent } from './events';
 
 /** Откуда в Excel взята позиция (для карточки «источник в Excel»). */
 export interface CellSource {
@@ -122,6 +123,11 @@ export interface Issue {
 }
 
 export interface ParsedWorkbook {
+  /** Исходная книга, используемая как шаблон для экспорта. */
+  sourceBuffer: ArrayBuffer;
+  /** История, уже учтённая в остатках экспортированной книги. */
+  embeddedEvents: WarehouseEvent[];
+  hasEmbeddedHistory: boolean;
   fileName: string;
   source: 'default' | 'upload';
   importedAt: number;

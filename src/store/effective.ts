@@ -7,6 +7,7 @@ import type { ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import type { PositionLike } from '../domain/analytics';
 import {
   applyEvents,
+  getUnappliedEvents,
   createEvent,
   validateEvent,
   type EventDraft,
@@ -39,6 +40,7 @@ function baseFor(parsed: ParsedWorkbook | null, links: Record<string, ResolvedMa
 export function getEffectiveSnapshot(): Snapshot {
   const { parsed, matchByNameKey } = useWarehouseStore.getState();
   const events = useOperationsStore.getState().events;
+  const pendingEvents = getUnappliedEvents(events, parsed?.embeddedEvents ?? []);
   if (
     snapCache &&
     snapCache.src === parsed &&
@@ -47,7 +49,7 @@ export function getEffectiveSnapshot(): Snapshot {
   ) {
     return snapCache.snap;
   }
-  const snap = applyEvents(baseFor(parsed, matchByNameKey), events);
+  const snap = applyEvents(baseFor(parsed, matchByNameKey), pendingEvents);
   snapCache = { src: parsed, links: matchByNameKey, events, snap };
   return snap;
 }

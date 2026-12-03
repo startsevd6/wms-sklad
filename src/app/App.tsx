@@ -104,20 +104,18 @@ export function App() {
             </button>
           </nav>
           <main className="app__main">
-            {tab === 'warehouse' && (
-              <>
-                <div style={{
-                  height: '420px',
-                  marginBottom: '16px',
-                  borderRadius: '8px',
-                  overflow: 'hidden',
-                  border: '1px solid var(--border, #dee2e6)'
-                }}>
-                  <Warehouse3D/>
-                </div>
-                <RackView/>
-              </>
-            )}
+            <div style={{ display: tab === 'warehouse' ? 'block' : 'none' }}>
+              <div style={{
+                height: '420px',
+                marginBottom: '16px',
+                borderRadius: '8px',
+                overflow: 'hidden',
+                border: '1px solid var(--border, #dee2e6)'
+              }}>
+                <Warehouse3D/>
+              </div>
+              <RackView/>
+            </div>
             {tab === 'operations' && <OperationsTab/>}
             {tab === 'analytics' && <AnalyticsTab positions={effective.positions} onOpenCell={openCell}/>}
             {tab === 'report' && <QualityReport/>}

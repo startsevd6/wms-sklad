@@ -5,6 +5,7 @@ import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import { assertXlsxBuffer, parseWorkbook } from '../features/import/parseWorkbook';
 import type { PositionIndex } from '../features/search/searchIndex';
 import { deriveFrom } from './derive';
+import { useOperationsStore } from './operationsStore';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
 export type Tab = 'warehouse' | 'operations' | 'analytics' | 'report';
@@ -102,7 +103,12 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
       const saved = await loadWorkbook();
       if (saved) {
         try {
-          set(applied(parseWorkbook(saved.buffer, saved.fileName, 'upload'), links));
+          const parsed = parseWorkbook(saved.buffer, saved.fileName, 'upload');
+          if (parsed.hasEmbeddedHistory) {
+            await useOperationsStore.getState().hydrate();
+            useOperationsStore.getState().replaceEvents(parsed.embeddedEvents);
+          }
+          set(applied(parsed, links));
           return;
         } catch (e) {
           console.warn('Сохранённая книга не разобралась, берём sklad.xlsx из public/', e);
@@ -130,6 +136,10 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
       const buffer = await file.arrayBuffer();
       const parsed = parseWorkbook(buffer, file.name, 'upload');
       await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
+      if (parsed.hasEmbeddedHistory) {
+        await useOperationsStore.getState().hydrate();
+        useOperationsStore.getState().replaceEvents(parsed.embeddedEvents);
+      }
       set({
         ...applied(parsed, get().links),
         importing: false,

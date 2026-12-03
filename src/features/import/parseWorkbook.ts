@@ -12,6 +12,7 @@ import {
   type ShelfLetter,
 } from '../../domain/constants';
 import { formatAddress } from '../../domain/address';
+import type { WarehouseEvent } from '../../domain/events';
 import type {
   BaseMatch,
   CatalogItem,
@@ -587,7 +588,32 @@ export function parseWorkbook(
       (x.addresses[0] ?? '').localeCompare(y.addresses[0] ?? ''),
   );
 
+  const metaSheet = wb.Sheets['WMS_META'];
+  const metaRows = metaSheet
+    ? XLSX.utils.sheet_to_json<unknown[]>(metaSheet, { header: 1, defval: null })
+    : [];
+  const hasEmbeddedHistory = metaRows[0]?.[0] === 'WMS_EXPORT_V1';
+  const embeddedEvents = hasEmbeddedHistory
+    ? metaRows.slice(1).map((row, index) => {
+        if (typeof row[0] !== 'string') throw new Error(`Повреждена запись истории WMS_META, строка ${index + 2}.`);
+        try {
+          const event = JSON.parse(row[0]) as WarehouseEvent;
+          const validType = ['RECEIVE', 'MOVE', 'ISSUE', 'ADJUST', 'INVENTORY'].includes(event.type);
+          if (!event || typeof event.id !== 'string' || typeof event.ts !== 'number' ||
+            typeof event.operator !== 'string' || !validType) {
+            throw new Error('неверная структура события');
+          }
+          return event;
+        } catch {
+          throw new Error(`Не удалось прочитать историю WMS_META, строка ${index + 2}. Книга не загружена, чтобы не потерять историю.`);
+        }
+      })
+    : [];
+
   return {
+    sourceBuffer: buffer.slice(0),
+    embeddedEvents,
+    hasEmbeddedHistory,
     fileName,
     source,
     importedAt: Date.now(),
