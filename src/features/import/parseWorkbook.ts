@@ -43,6 +43,25 @@ export function assertXlsxBuffer(buffer: ArrayBuffer): void {
   }
 }
 
+function workbookFingerprint(wb: XLSX.WorkBook): string {
+  const content = wb.SheetNames
+    .filter((name) => name !== 'WMS_META' && name !== 'Журнал_операций')
+    .sort()
+    .map((name) => {
+      const sheet = wb.Sheets[name]!;
+      return [name, sheet['!ref'] ?? '', sheet['!merges'] ?? [], XLSX.utils.sheet_to_json(sheet, { header: 1, defval: null, raw: true })];
+    });
+  const source = JSON.stringify(content);
+  let a = 0x811c9dc5;
+  let b = 0x9e3779b9;
+  for (let i = 0; i < source.length; i++) {
+    const code = source.charCodeAt(i);
+    a = Math.imul(a ^ code, 0x01000193);
+    b = Math.imul(b ^ code, 0x85ebca6b);
+  }
+  return `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 function findSheet(wb: XLSX.WorkBook, name: string): XLSX.WorkSheet | null {
   const found = wb.SheetNames.find((n) => n.trim().toLowerCase() === name.toLowerCase());
   return found ? wb.Sheets[found] : null;
@@ -592,7 +611,11 @@ export function parseWorkbook(
   const metaRows = metaSheet
     ? XLSX.utils.sheet_to_json<unknown[]>(metaSheet, { header: 1, defval: null })
     : [];
-  const hasEmbeddedHistory = metaRows[0]?.[0] === 'WMS_EXPORT_V1';
+  const metaVersion = metaRows[0]?.[0];
+  const hasEmbeddedHistory = metaVersion === 'WMS_EXPORT_V1' || metaVersion === 'WMS_EXPORT_V2';
+  const fingerprint = metaVersion === 'WMS_EXPORT_V2' && typeof metaRows[0]?.[1] === 'string' && metaRows[0][1]
+    ? metaRows[0][1]
+    : workbookFingerprint(wb);
   const embeddedEvents = hasEmbeddedHistory
     ? metaRows.slice(1).map((row, index) => {
         if (typeof row[0] !== 'string') throw new Error(`Повреждена запись истории WMS_META, строка ${index + 2}.`);
@@ -614,6 +637,7 @@ export function parseWorkbook(
     sourceBuffer: buffer.slice(0),
     embeddedEvents,
     hasEmbeddedHistory,
+    fingerprint,
     fileName,
     source,
     importedAt: Date.now(),

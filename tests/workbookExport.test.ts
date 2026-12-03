@@ -49,7 +49,7 @@ describe('экспорт обновлённой книги заказчика', 
       fact: position.quantity + 1,
     };
     const updated = applyEvents(base.positions, [event]);
-    const output = buildUpdatedWorkbook(sourceBuffer, parsed.positions, updated.positions, [event]);
+    const output = buildUpdatedWorkbook(sourceBuffer, parsed.positions, updated.positions, [event], parsed.fingerprint);
 
     const workbook = XLSX.read(new Uint8Array(output), { type: 'array' });
     expect(workbook.SheetNames).toContain('Sklad');
@@ -59,21 +59,42 @@ describe('экспорт обновлённой книги заказчика', 
 
     const imported = parseWorkbook(output, 'sklad-obnovlennyy.xlsx', 'upload');
     expect(imported.hasEmbeddedHistory).toBe(true);
+    expect(imported.fingerprint).toBe(parsed.fingerprint);
     expect(imported.embeddedEvents).toEqual([event]);
     expect(imported.byAddress[position.address]?.qtyMin).toBeCloseTo(position.quantity + 1);
+
+    const legacyBook = XLSX.read(new Uint8Array(output), { type: 'array' });
+    legacyBook.Sheets.WMS_META.A1 = { t: 's', v: 'WMS_EXPORT_V1' };
+    delete legacyBook.Sheets.WMS_META.B1;
+    const legacyBuffer = XLSX.write(legacyBook, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const legacyImport = parseWorkbook(legacyBuffer, 'legacy.xlsx', 'upload');
+    expect(legacyImport.hasEmbeddedHistory).toBe(true);
+    expect(legacyImport.embeddedEvents).toEqual([event]);
+    expect(legacyImport.fingerprint).not.toBe('');
 
     expect(getUnappliedEvents(imported.embeddedEvents, imported.embeddedEvents)).toEqual([]);
     const nextEvent: InventoryEvent = { ...event, id: 'new-event', fact: position.quantity + 2 };
     expect(getUnappliedEvents([...imported.embeddedEvents, nextEvent], imported.embeddedEvents)).toEqual([nextEvent]);
 
     const secondBase = applyEvents(adaptPositions(imported.positions, undefined, imported.catalog), []);
-    const secondOutput = buildUpdatedWorkbook(imported.sourceBuffer, imported.positions, secondBase.positions, imported.embeddedEvents);
+    const secondOutput = buildUpdatedWorkbook(imported.sourceBuffer, imported.positions, secondBase.positions, imported.embeddedEvents, imported.fingerprint);
     const secondImport = parseWorkbook(secondOutput, 'second-export.xlsx', 'upload');
     const secondBook = XLSX.read(new Uint8Array(secondOutput), { type: 'array' });
     expect(secondBook.SheetNames.filter((name) => name === 'Журнал_операций')).toHaveLength(1);
     expect(secondBook.SheetNames.filter((name) => name === 'WMS_META')).toHaveLength(1);
     expect(secondImport.byAddress[position.address]?.qtyMin).toBeCloseTo(position.quantity + 1);
     expect(secondImport.embeddedEvents).toEqual([event]);
+  });
+
+  it('отличает разные исходные книги и сохраняет fingerprint при round-trip', () => {
+    const first = parseWorkbook(smallWorkbook('2шт'), 'first.xlsx', 'upload');
+    const second = parseWorkbook(smallWorkbook('3шт'), 'second.xlsx', 'upload');
+    expect(first.fingerprint).not.toBe(second.fingerprint);
+
+    const base = applyEvents(adaptPositions(first.positions, undefined, first.catalog), []);
+    const output = buildUpdatedWorkbook(smallWorkbook('2шт'), first.positions, base.positions, [], first.fingerprint);
+    const restored = parseWorkbook(output, 'restored.xlsx', 'upload');
+    expect(restored.fingerprint).toBe(first.fingerprint);
   });
 
   it('экспортирует приёмку, перемещение, выдачу, корректировку и инвентаризацию', () => {

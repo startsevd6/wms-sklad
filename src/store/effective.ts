@@ -25,6 +25,7 @@ let snapCache: {
   src: ParsedWorkbook | null;
   links: Record<string, ResolvedMatch>;
   events: readonly WarehouseEvent[];
+  blocked: boolean;
   snap: Snapshot;
 } | null = null;
 
@@ -40,17 +41,19 @@ function baseFor(parsed: ParsedWorkbook | null, links: Record<string, ResolvedMa
 export function getEffectiveSnapshot(): Snapshot {
   const { parsed, matchByNameKey } = useWarehouseStore.getState();
   const events = useOperationsStore.getState().events;
-  const pendingEvents = getUnappliedEvents(events, parsed?.embeddedEvents ?? []);
+  const journalBlocked = useOperationsStore.getState().journalBlocked;
+  const pendingEvents = journalBlocked ? [] : getUnappliedEvents(events, parsed?.embeddedEvents ?? []);
   if (
     snapCache &&
     snapCache.src === parsed &&
     snapCache.links === matchByNameKey &&
-    snapCache.events === events
+    snapCache.events === events &&
+    snapCache.blocked === journalBlocked
   ) {
     return snapCache.snap;
   }
   const snap = applyEvents(baseFor(parsed, matchByNameKey), pendingEvents);
-  snapCache = { src: parsed, links: matchByNameKey, events, snap };
+  snapCache = { src: parsed, links: matchByNameKey, events, blocked: journalBlocked, snap };
   return snap;
 }
 
@@ -59,8 +62,9 @@ export function useEffectiveSnapshot(): Snapshot {
   const parsed = useWarehouseStore((s) => s.parsed);
   const matchByNameKey = useWarehouseStore((s) => s.matchByNameKey);
   const events = useOperationsStore((s) => s.events);
+  const journalBlocked = useOperationsStore((s) => s.journalBlocked);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  return useMemo(() => getEffectiveSnapshot(), [parsed, matchByNameKey, events]);
+  return useMemo(() => getEffectiveSnapshot(), [parsed, matchByNameKey, events, journalBlocked]);
 }
 
 /** Вызвать один раз в App: грузит журнал из IndexedDB и кладёт снимок в warehouseStore. */
@@ -85,6 +89,9 @@ export type SubmitResult = { ok: true; event: WarehouseEvent } | { ok: false; er
 /** Единая точка записи: создать событие → проверить на текущем снимке → добавить в журнал. */
 export function submitEvent(draft: EventDraft): SubmitResult {
   // ТЗ 4.3: в истории должно быть видно, кто провёл операцию. Без оператора запись не принимаем.
+  if (useOperationsStore.getState().journalBlocked) {
+    return { ok: false, error: 'Журнал заблокирован: загрузите исходную книгу, подтвердите привязку после проверки или очистите журнал перед началом работы с другой книгой.' };
+  }
   if (!draft.operator.trim()) {
     return { ok: false, error: 'Укажите оператора (поле «Оператор» вверху): без него операция не попадёт в журнал' };
   }

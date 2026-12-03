@@ -16,6 +16,9 @@ export function Journal({ snapshot, notify }: Props) {
   const events = useOperationsStore((s) => s.events);
   const undo = useOperationsStore((s) => s.undoLastEvent);
   const clear = useOperationsStore((s) => s.clearEvents);
+  const bindToWorkbook = useOperationsStore((s) => s.bindToWorkbook);
+  const confirmWorkbookBinding = useOperationsStore((s) => s.confirmWorkbookBinding);
+  const journalBlocked = useOperationsStore((s) => s.journalBlocked);
   const exportXlsx = useOperationsStore((s) => s.exportXlsx);
   const parsed = useWarehouseStore((s) => s.parsed);
   const archivedEventIds = useMemo(
@@ -36,13 +39,13 @@ export function Journal({ snapshot, notify }: Props) {
   const recent = useMemo(() => [...filtered].reverse().slice(0, SHOW), [filtered]);
 
   function onUndo() {
-    if (!canUndo) return;
+    if (!canUndo || journalBlocked) return;
     const e = undo();
     if (e) notify({ kind: 'ok', text: `Отменено: ${EVENT_LABEL[e.type]} — ${describeEvent(e)}` });
   }
 
   function onExport() {
-    if (!parsed) return;
+    if (!parsed || journalBlocked) return;
     try {
       exportXlsx(parsed, snapshot.positions);
       notify({ kind: 'ok', text: 'Обновлённая книга Excel подготовлена к скачиванию.' });
@@ -52,7 +55,15 @@ export function Journal({ snapshot, notify }: Props) {
     }
   }
 
-  function onClear() {
+  async function onConfirmBinding() {
+    if (!parsed || !journalBlocked) return;
+    if (window.confirm('Привязать сохранённый журнал к текущей книге? Все старые события будут применены к её остаткам. Продолжайте только если уверены, что это исходная книга для этих событий.')) {
+      await confirmWorkbookBinding(parsed.fingerprint);
+      notify({ kind: 'ok', text: 'Журнал привязан к текущей книге.' });
+    }
+  }
+
+  async function onClear() {
     if (events.length === 0) return;
     if (
       window.confirm(
@@ -62,7 +73,8 @@ export function Journal({ snapshot, notify }: Props) {
       )
     ) {
       clear();
-      notify({ kind: 'ok', text: 'Журнал очищен' });
+      if (parsed) await bindToWorkbook(parsed.fingerprint);
+      notify({ kind: 'ok', text: 'Журнал очищен. Текущая книга назначена новой исходной книгой журнала.' });
     }
   }
 
@@ -80,13 +92,18 @@ export function Journal({ snapshot, notify }: Props) {
           Журнал операций · {isFiltered ? `${filtered.length} из ${events.length}` : events.length}
         </h3>
         <div className="op-head-actions">
-          <button type="button" className="an-btn" onClick={onUndo} disabled={!canUndo}>
+          {journalBlocked && parsed && (
+            <button type="button" className="an-btn" onClick={onConfirmBinding}>
+              Подтвердить привязку журнала
+            </button>
+          )}
+          <button type="button" className="an-btn" onClick={onUndo} disabled={!canUndo || journalBlocked}>
             Отменить последнее
           </button>
           <button type="button" className="an-btn" onClick={onClear} disabled={events.length === 0}>
             Очистить
           </button>
-          <button type="button" className="op-btn-primary" disabled={!parsed} onClick={onExport}>
+          <button type="button" className="op-btn-primary" disabled={!parsed || journalBlocked} onClick={onExport}>
             Скачать обновлённый sklad.xlsx
           </button>
         </div>

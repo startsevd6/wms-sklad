@@ -128,6 +128,8 @@ export interface ParsedWorkbook {
   /** История, уже учтённая в остатках экспортированной книги. */
   embeddedEvents: WarehouseEvent[];
   hasEmbeddedHistory: boolean;
+  /** Отпечаток исходной книги, к которой привязан журнал. */
+  fingerprint: string;
   fileName: string;
   source: 'default' | 'upload';
   importedAt: number;

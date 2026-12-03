@@ -195,6 +195,7 @@ export function buildUpdatedWorkbook(
   sourcePositions: readonly Position[],
   positions: readonly DerivedPosition[],
   events: readonly WarehouseEvent[],
+  fingerprint = '',
 ): ArrayBuffer {
   const files = unzipSync(new Uint8Array(sourceBuffer));
   const stockPath = getSheetPath(files, 'Sklad');
@@ -234,7 +235,7 @@ export function buildUpdatedWorkbook(
   files[stockPath] = strToU8(stockXml);
 
   ensureSheet(files, JOURNAL_SHEET, worksheetXml(journalRows(events)));
-  const metaRows = [['WMS_EXPORT_V1'], ...events.map((event) => [JSON.stringify(event)])];
+  const metaRows = [['WMS_EXPORT_V2', fingerprint], ...events.map((event) => [JSON.stringify(event)])];
   ensureSheet(files, META_SHEET, worksheetXml(metaRows), 'veryHidden');
 
   const output = zipSync(files, { level: 6 });
@@ -247,8 +248,9 @@ export function downloadWorkbook(
   positions: readonly DerivedPosition[],
   events: readonly WarehouseEvent[],
   filename = 'sklad-obnovlennyy.xlsx',
+  fingerprint = '',
 ): void {
-  const output = buildUpdatedWorkbook(sourceBuffer, sourcePositions, positions, events);
+  const output = buildUpdatedWorkbook(sourceBuffer, sourcePositions, positions, events, fingerprint);
   const blob = new Blob([output], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

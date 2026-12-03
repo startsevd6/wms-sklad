@@ -57,6 +57,16 @@ interface WarehouseState {
   openReportFor: (nameKey: string) => void;
 }
 
+async function prepareJournal(parsed: ParsedWorkbook): Promise<boolean> {
+  const operations = useOperationsStore.getState();
+  await operations.hydrate();
+  if (parsed.hasEmbeddedHistory) {
+    await operations.restoreEmbeddedHistory(parsed.embeddedEvents, parsed.fingerprint);
+    return true;
+  }
+  return operations.bindToWorkbook(parsed.fingerprint);
+}
+
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : 'Неизвестная ошибка';
 }
@@ -98,20 +108,27 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
     set({ status: 'loading' });
 
     const links = await loadLinks();
+    await useOperationsStore.getState().hydrate();
     try {
       // 1) ранее загруженный пользователем файл
       const saved = await loadWorkbook();
       if (saved) {
+        let parsed: ParsedWorkbook | null = null;
         try {
-          const parsed = parseWorkbook(saved.buffer, saved.fileName, 'upload');
-          if (parsed.hasEmbeddedHistory) {
-            await useOperationsStore.getState().hydrate();
-            useOperationsStore.getState().replaceEvents(parsed.embeddedEvents);
-          }
-          set(applied(parsed, links));
-          return;
+          parsed = parseWorkbook(saved.buffer, saved.fileName, 'upload');
         } catch (e) {
           console.warn('Сохранённая книга не разобралась, берём sklad.xlsx из public/', e);
+        }
+        if (parsed) {
+          const compatible = await prepareJournal(parsed);
+          set({
+            ...applied(parsed, links),
+            notice: compatible ? null : {
+              kind: 'error',
+              text: 'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.',
+            },
+          });
+          return;
         }
       }
 
@@ -120,7 +137,15 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
       if (!res.ok) throw new Error(`public/sklad.xlsx не найден (HTTP ${res.status}).`);
       const buffer = await res.arrayBuffer();
       assertXlsxBuffer(buffer);
-      set(applied(parseWorkbook(buffer, 'sklad.xlsx', 'default'), links));
+      const parsed = parseWorkbook(buffer, 'sklad.xlsx', 'default');
+      const compatible = await prepareJournal(parsed);
+      set({
+        ...applied(parsed, links),
+        notice: compatible ? null : {
+          kind: 'error',
+          text: 'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.',
+        },
+      });
     } catch (e) {
       set({
         status: 'error',
@@ -135,11 +160,11 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
     try {
       const buffer = await file.arrayBuffer();
       const parsed = parseWorkbook(buffer, file.name, 'upload');
-      await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
-      if (parsed.hasEmbeddedHistory) {
-        await useOperationsStore.getState().hydrate();
-        useOperationsStore.getState().replaceEvents(parsed.embeddedEvents);
+      const compatible = await prepareJournal(parsed);
+      if (!compatible) {
+        throw new Error('Эта книга не совпадает с исходной книгой журнала. Старые события сохранены и не применены. Очистите журнал или загрузите соответствующую исходную книгу.');
       }
+      await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
       set({
         ...applied(parsed, get().links),
         importing: false,

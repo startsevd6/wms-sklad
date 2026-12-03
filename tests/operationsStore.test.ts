@@ -43,6 +43,8 @@ describe('operationsStore: журнал и сохранение', () => {
       events: [],
       operator: '',
       hydrated: false,
+      baseFingerprint: null,
+      journalBlocked: false,
     });
   });
 
@@ -106,6 +108,44 @@ describe('operationsStore: журнал и сохранение', () => {
 
     expect(useOperationsStore.getState().operator).toBe('Петров');
     expect(db.get('wms:operator:v1')).toBe('Петров');
+  });
+
+  it('блокирует старый журнал без fingerprint и сохраняет события', async () => {
+    const event = makeEvent('1');
+    db.set('wms:events:v1', [event]);
+    await useOperationsStore.getState().hydrate();
+
+    expect(await useOperationsStore.getState().bindToWorkbook('book-a')).toBe(false);
+    expect(useOperationsStore.getState().journalBlocked).toBe(true);
+    expect(useOperationsStore.getState().events).toEqual([event]);
+    expect(db.get('wms:events:v1')).toEqual([event]);
+  });
+
+  it('разрешает только книгу с fingerprint журнала', async () => {
+    db.set('wms:events:v1', [makeEvent('1')]);
+    db.set('wms:journal-base-fingerprint:v1', 'book-a');
+    await useOperationsStore.getState().hydrate();
+
+    expect(await useOperationsStore.getState().bindToWorkbook('book-a')).toBe(true);
+    expect(await useOperationsStore.getState().bindToWorkbook('book-b')).toBe(false);
+    expect(useOperationsStore.getState().journalBlocked).toBe(true);
+    expect(useOperationsStore.getState().events).toHaveLength(1);
+
+    useOperationsStore.getState().clearEvents();
+    expect(await useOperationsStore.getState().bindToWorkbook('book-b')).toBe(true);
+    expect(useOperationsStore.getState().journalBlocked).toBe(false);
+    expect(useOperationsStore.getState().baseFingerprint).toBe('book-b');
+  });
+
+  it('разрешает явную привязку старого журнала без потери событий', async () => {
+    const event = makeEvent('1');
+    useOperationsStore.setState({ events: [event], journalBlocked: true });
+
+    await useOperationsStore.getState().confirmWorkbookBinding('confirmed-book');
+
+    expect(useOperationsStore.getState().journalBlocked).toBe(false);
+    expect(useOperationsStore.getState().events).toEqual([event]);
+    expect(db.get('wms:journal-base-fingerprint:v1')).toBe('confirmed-book');
   });
 
   it('не теряет ранее сохранённые события, если новое событие добавлено до завершения hydrate', async () => {

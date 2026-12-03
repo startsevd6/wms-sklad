@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright';
 import * as XLSX from 'xlsx';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 const outputDir = path.resolve('test-results');
@@ -85,7 +85,7 @@ try {
   if (!workbook.SheetNames.includes('Журнал_операций')) throw new Error('В экспорте отсутствует журнал операций.');
   if (!workbook.SheetNames.includes('WMS_META')) throw new Error('В экспорте отсутствует WMS_META.');
   const meta = XLSX.utils.sheet_to_json(workbook.Sheets.WMS_META, { header: 1, defval: null });
-  if (meta[0]?.[0] !== 'WMS_EXPORT_V1' || meta.length !== 2) throw new Error('Встроенная история экспорта некорректна.');
+  if (meta[0]?.[0] !== 'WMS_EXPORT_V2' || !meta[0]?.[1] || meta.length !== 2) throw new Error('Встроенная история экспорта или fingerprint некорректны.');
 
   stage = 'reimport';
   await page.locator('input[type=file]').setInputFiles(exportedPath);
@@ -100,6 +100,22 @@ try {
   await journal.getByText('E2E тестовый модуль').waitFor();
   await journal.getByText('Автотест Playwright').waitFor();
   await page.screenshot({ path: path.join(outputDir, '02-reimported-history.png'), fullPage: true });
+
+  stage = 'reject-incompatible-workbook';
+  const incompatible = XLSX.read(await readFile(exportedPath), { type: 'buffer' });
+  delete incompatible.Sheets.WMS_META;
+  delete incompatible.Sheets['Журнал_операций'];
+  incompatible.SheetNames = incompatible.SheetNames.filter((name) => name !== 'WMS_META' && name !== 'Журнал_операций');
+  incompatible.Sheets.Sklad.A1 = { t: 's', v: 'ДРУГАЯ ИСХОДНАЯ КНИГА' };
+  const incompatiblePath = path.join(outputDir, 'sklad-incompatible.xlsx');
+  await writeFile(incompatiblePath, XLSX.write(incompatible, { type: 'buffer', bookType: 'xlsx' }));
+  await page.locator('input[type=file]').setInputFiles(incompatiblePath);
+  await page.getByRole('alert').getByText(/не совпадает с исходной книгой журнала/i).waitFor();
+  await page.getByRole('button', { name: 'Подтвердить привязку журнала' }).waitFor();
+  const afterRejectedText = await page.locator('.app__source').innerText();
+  const afterRejectedCount = Number(/позиций: (\d+)/.exec(afterRejectedText)?.[1]);
+  if (afterRejectedCount !== initialCount + 1) throw new Error('Несовместимая книга была загружена: ' + afterRejectedText);
+  await page.screenshot({ path: path.join(outputDir, '03-incompatible-book-blocked.png'), fullPage: true });
 
   const stockRows = XLSX.utils.sheet_to_json(workbook.Sheets.Sklad, { header: 1, defval: null });
   if (!JSON.stringify(stockRows).includes('E2E тестовый модуль')) {
@@ -120,7 +136,7 @@ try {
   if (canvasInfo.width < 100 || canvasInfo.height < 100 || canvasInfo.clientWidth < 100 || canvasInfo.clientHeight < 100) {
     throw new Error('3D canvas has invalid dimensions: ' + JSON.stringify(canvasInfo));
   }
-  await page.screenshot({ path: path.join(outputDir, '03-warehouse-3d.png'), fullPage: true });
+  await page.screenshot({ path: path.join(outputDir, '04-warehouse-3d.png'), fullPage: true });
 
   if (errors.length) throw new Error('Browser errors detected:\n' + JSON.stringify(errors, null, 2));
 
@@ -137,7 +153,8 @@ try {
       'test-results/00-warehouse-initial.png',
       'test-results/01-operation-completed.png',
       'test-results/02-reimported-history.png',
-      'test-results/03-warehouse-3d.png',
+      'test-results/03-incompatible-book-blocked.png',
+      'test-results/04-warehouse-3d.png',
     ],
   }, null, 2));
 } catch (error) {

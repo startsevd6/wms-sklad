@@ -6,6 +6,7 @@ import type { ParsedWorkbook } from '../domain/types';
 
 const KEY_EVENTS = 'wms:events:v1';
 const KEY_OPERATOR = 'wms:operator:v1';
+const KEY_BASE_FINGERPRINT = 'wms:journal-base-fingerprint:v1';
 let hydration: Promise<void> | null = null;
 
 async function persist(key: string, value: unknown): Promise<void> {
@@ -20,6 +21,11 @@ interface OperationsState {
   events: WarehouseEvent[];
   operator: string;
   hydrated: boolean;
+  baseFingerprint: string | null;
+  journalBlocked: boolean;
+  bindToWorkbook: (fingerprint: string) => Promise<boolean>;
+  restoreEmbeddedHistory: (events: WarehouseEvent[], fingerprint: string) => Promise<void>;
+  confirmWorkbookBinding: (fingerprint: string) => Promise<void>;
   hydrate: () => Promise<void>;
   addEvent: (event: WarehouseEvent) => void;
   undoLastEvent: () => WarehouseEvent | undefined;
@@ -33,6 +39,8 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
   events: [],
   operator: '',
   hydrated: false,
+  baseFingerprint: null,
+  journalBlocked: false,
 
   hydrate: async () => {
     if (get().hydrated) return;
@@ -40,9 +48,10 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
 
     hydration = (async () => {
       try {
-        const [events, operator] = await Promise.all([
+        const [events, operator, baseFingerprint] = await Promise.all([
           idbGet<WarehouseEvent[]>(KEY_EVENTS),
           idbGet<string>(KEY_OPERATOR),
+          idbGet<string>(KEY_BASE_FINGERPRINT),
         ]);
         set((s) => {
           const savedEvents = events ?? [];
@@ -51,6 +60,7 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
           return {
             events: [...savedEvents, ...pendingEvents],
             operator: s.operator || operator || '',
+            baseFingerprint: baseFingerprint ?? null,
             hydrated: true,
           };
         });
@@ -65,7 +75,35 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     await hydration;
   },
 
+  bindToWorkbook: async (fingerprint) => {
+    await get().hydrate();
+    const { events, baseFingerprint } = get();
+    if (events.length === 0) {
+      await idbSet(KEY_BASE_FINGERPRINT, fingerprint);
+      set({ baseFingerprint: fingerprint, journalBlocked: false });
+      return true;
+    }
+    if (baseFingerprint === fingerprint) {
+      set({ journalBlocked: false });
+      return true;
+    }
+    set({ journalBlocked: true });
+    return false;
+  },
+
+  confirmWorkbookBinding: async (fingerprint) => {
+    set({ baseFingerprint: fingerprint, journalBlocked: false });
+    await persist(KEY_BASE_FINGERPRINT, fingerprint);
+  },
+
+  restoreEmbeddedHistory: async (events, fingerprint) => {
+    set({ events, baseFingerprint: fingerprint, journalBlocked: false, hydrated: true });
+    await persist(KEY_EVENTS, events);
+    await persist(KEY_BASE_FINGERPRINT, fingerprint);
+  },
+
   addEvent: (event) => {
+    if (get().journalBlocked) return;
     const events = [...get().events, event];
     set({ events });
     void persist(KEY_EVENTS, events);
@@ -97,6 +135,7 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
   },
 
   exportXlsx: (parsed, positions, filename = 'sklad-obnovlennyy.xlsx') => {
-    downloadWorkbook(parsed.sourceBuffer, parsed.positions, positions, get().events, filename);
+    if (get().journalBlocked) throw new Error('Экспорт заблокирован: журнал не соответствует исходной книге.');
+    downloadWorkbook(parsed.sourceBuffer, parsed.positions, positions, get().events, filename, parsed.fingerprint);
   },
 }));
