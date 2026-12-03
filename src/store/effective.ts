@@ -82,8 +82,12 @@ export type SubmitResult = { ok: true; event: WarehouseEvent } | { ok: false; er
 
 /** Единая точка записи: создать событие → проверить на текущем снимке → добавить в журнал. */
 export function submitEvent(draft: EventDraft): SubmitResult {
+  // ТЗ 4.3: в истории должно быть видно, кто провёл операцию. Без оператора запись не принимаем.
+  if (!draft.operator.trim()) {
+    return { ok: false, error: 'Укажите оператора (поле «Оператор» вверху): без него операция не попадёт в журнал' };
+  }
   const snap = getEffectiveSnapshot();
-  const event = createEvent(draft);
+  const event = createEvent({ ...draft, operator: draft.operator.trim() });
   const error = validateEvent(snap.positions, event);
   if (error) return { ok: false, error };
   useOperationsStore.getState().addEvent(event);

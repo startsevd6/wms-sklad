@@ -1,22 +1,33 @@
 import { useMemo, useState } from 'react';
 import { RACKS } from '../../domain/analytics';
-import { EPS, describeEvent, parseQty } from '../../domain/events';
+import { EPS, parseQty } from '../../domain/events';
+import { lastCheckMap } from '../../domain/history';
 import { submitEvent } from '../../store/effective';
+import { useOperationsStore } from '../../store/operationsStore';
 import type { FormProps } from './types';
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('ru-RU');
 
 export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
+  const events = useOperationsStore((s) => s.events);
   const [rack, setRack] = useState('03');
   const [facts, setFacts] = useState<Record<string, string>>({});
+  const [onlyUnchecked, setOnlyUnchecked] = useState(false);
 
-  const rows = useMemo(
+  // Когда позиция последний раз проверялась (ТЗ 4.1: обход должен показывать, что давно не пересчитывали)
+  const checks = useMemo(() => lastCheckMap(events), [events]);
+  const checkedAt = (p: { address: string; itemKey: string }) => checks.get(`${p.address}|${p.itemKey}`);
+
+  const rackRows = useMemo(
     () =>
       snapshot.positions
         .filter((p) => p.rack === rack)
         .sort((a, b) => (a.address < b.address ? -1 : a.address > b.address ? 1 : 0)),
     [snapshot, rack],
   );
+  const uncheckedCount = rackRows.filter((p) => checkedAt(p) === undefined).length;
+  const rows = onlyUnchecked ? rackRows.filter((p) => checkedAt(p) === undefined) : rackRows;
 
   const filled = rows.filter((p) => {
     const f = facts[p.id];
@@ -27,10 +38,14 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
     setFacts((prev) => ({ ...prev, [id]: v }));
   }
 
+  /**
+   * «Остальные совпадают» подставляет факт = план, но не для позиций с неизвестным количеством:
+   * там план 0 означает «не указано в Excel», а факт 0 удалил бы позицию со склада.
+   */
   function fillAllEqual() {
     setFacts((prev) => {
       const next = { ...prev };
-      for (const p of rows) if (!next[p.id]?.trim()) next[p.id] = String(p.quantity);
+      for (const p of rows) if (p.quantity > EPS && !next[p.id]?.trim()) next[p.id] = String(p.quantity);
       return next;
     });
   }
@@ -56,7 +71,6 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
       else {
         done++;
         if (Math.abs(fact - p.quantity) > EPS) diffs++;
-        void describeEvent; // описание доступно в журнале
       }
     }
     setFacts({});
@@ -86,8 +100,22 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
         </label>
         <div className="an-field">
           <span>Позиций на стеллаже</span>
-          <div className="op-static">{rows.length}</div>
+          <div className="op-static">
+            {rackRows.length}
+            {rackRows.length > 0 && <span className="an-muted"> · не проверялось: {uncheckedCount}</span>}
+          </div>
         </div>
+        <label className="op-check span2">
+          <input
+            type="checkbox"
+            checked={onlyUnchecked}
+            onChange={(e) => {
+              setOnlyUnchecked(e.target.checked);
+              setFacts({});
+            }}
+          />
+          Показать только не проверявшиеся
+        </label>
       </div>
 
       <div className="an-scroll op-inv-wrap">
@@ -97,6 +125,7 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
             <th>Ячейка</th>
             <th>Наименование</th>
             <th>План</th>
+            <th>Проверено</th>
             <th>Факт</th>
             <th>Δ</th>
             <th/>
@@ -105,7 +134,9 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
           <tbody>
           {rows.length === 0 && (
             <tr>
-              <td colSpan={6} className="an-muted">На стеллаже нет позиций.</td>
+              <td colSpan={7} className="an-muted">
+                {rackRows.length === 0 ? 'На стеллаже нет позиций.' : 'Все позиции стеллажа уже проверялись.'}
+              </td>
             </tr>
           )}
           {rows.map((p) => {
@@ -113,11 +144,16 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
             const fact = f.trim() === '' ? null : parseQty(f);
             const d = fact === null || Number.isNaN(fact) ? null : round6(fact - p.quantity);
             const cls = d === null ? '' : Math.abs(d) <= EPS ? 'tone-ok' : 'tone-err';
+            const unknownQty = p.quantity <= EPS;
+            const last = checkedAt(p);
             return (
               <tr key={p.id} className={p.origin === 'event' ? 'is-new' : undefined}>
                 <td className="an-num">{p.address}</td>
                 <td className="op-left">{p.name}</td>
-                <td className="an-num">{p.quantity}</td>
+                <td className="an-num">{unknownQty ? <span className="an-muted" title="В Excel количество не указано">не указано</span> : p.quantity}</td>
+                <td className={last === undefined ? 'an-muted' : undefined}>
+                  {last === undefined ? 'не проверялось' : fmtDate(last)}
+                </td>
                 <td>
                   <input
                     className="op-fact"
@@ -131,8 +167,13 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
                   {d === null ? '—' : Math.abs(d) <= EPS ? '✓' : `${d > 0 ? '+' : ''}${d}`}
                 </td>
                 <td>
-                  <button type="button" className="an-btn" title="Факт = план"
-                          onClick={() => setFact(p.id, String(p.quantity))}>
+                  <button
+                    type="button"
+                    className="an-btn"
+                    disabled={unknownQty}
+                    title={unknownQty ? 'Количество неизвестно — введите посчитанный факт' : 'Факт = план'}
+                    onClick={() => setFact(p.id, String(p.quantity))}
+                  >
                     =
                   </button>
                 </td>

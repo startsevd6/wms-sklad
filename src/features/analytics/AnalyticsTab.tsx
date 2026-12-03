@@ -5,6 +5,9 @@ import {
   summarizeWarehouse,
   type PositionLike,
 } from '../../domain/analytics';
+import {computeOperationalKpis} from '../../domain/reports';
+import {useEffectiveSnapshot} from '../../store/effective';
+import {useOperationsStore} from '../../store/operationsStore';
 import {FillMatrix} from './FillMatrix';
 import {FragmentationList} from './FragmentationList';
 import {PlacementWidget} from './PlacementWidget';
@@ -30,6 +33,13 @@ export function AnalyticsTab({positions, onOpenCell}: Props) {
   const summary = useMemo(() => summarizeWarehouse(index), [index]);
   const issues = useMemo(() => findFragmentation(index), [index]);
 
+  // Показатели для руководителя (ТЗ 5.4) считаются из журнала операций и текущего снимка склада
+  const snapshot = useEffectiveSnapshot();
+  const events = useOperationsStore((s) => s.events);
+  const kpis = useMemo(() => computeOperationalKpis(events, snapshot.positions), [events, snapshot]);
+  const ops7 = Object.values(kpis.last7Days).reduce((a, b) => a + b, 0);
+  const pct = (v: number | null) => (v === null ? '—' : `${v.toFixed(1)}%`);
+
   return (
     <div className="an">
       <div className="an-kpis">
@@ -41,6 +51,25 @@ export function AnalyticsTab({positions, onOpenCell}: Props) {
         {index.unplacedCount > 0 && (
           <Kpi label="Без валидного адреса" value={index.unplacedCount} warn/>
         )}
+      </div>
+
+      <div className="an-kpis">
+        <Kpi
+          label="Точность учёта (по инвентаризации)"
+          value={pct(kpis.inventoryAccuracy)}
+          warn={kpis.inventoryAccuracy !== null && kpis.inventoryAccuracy < 90}
+        />
+        <Kpi
+          label="Позиций проверено"
+          value={`${kpis.checkedPositions} из ${snapshot.positions.length} (${pct(kpis.checkedShare)})`}
+        />
+        <Kpi label="Без количества в учёте" value={kpis.unknownQtyPositions} warn={kpis.unknownQtyPositions > 0}/>
+        <Kpi label="Операций за 7 дней" value={ops7}/>
+        <Kpi label="Выдано за 30 дней, ед." value={kpis.issuedUnits30Days}/>
+        <Kpi
+          label="Время на строку отбора"
+          value={kpis.avgPickSecondsPerLine === null ? '—' : `${kpis.avgPickSecondsPerLine} с`}
+        />
       </div>
 
       <FillMatrix summary={summary} onOpenCell={onOpenCell}/>

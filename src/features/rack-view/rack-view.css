@@ -164,3 +164,17 @@
   .rack-view { grid-template-columns: 1fr; }
   .card { position: static; max-height: none; }
 }
+
+/* История операций в карточке позиции */
+.history {
+  list-style: none;
+  margin: 0 0 8px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+.history li {
+  padding-left: 8px;
+  border-left: 3px solid #ced4da;
+}

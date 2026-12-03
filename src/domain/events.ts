@@ -87,7 +87,23 @@ export interface InventoryEvent extends EventBase {
   sessionId?: string;
 }
 
-export type WarehouseEvent = ReceiveEvent | MoveEvent | AdjustEvent | InventoryEvent;
+/**
+ * Выдача со склада (отбор по накладной/заказу). Всегда уменьшает остаток ячейки.
+ * Отдельный тип, а не ADJUST: выдачи — это основной расход склада, по ним строятся отчёты
+ * по движениям (ТЗ 5.3), а списания и корректировки учитываются отдельно.
+ */
+export interface IssueEvent extends EventBase {
+  type: 'ISSUE';
+  at: string;
+  itemKey: string;
+  itemName: string;
+  quantity: number; // > 0
+  docRef?: string; // номер заказа / накладной
+  recipient?: string; // получатель / участок / бригада
+  sessionId?: string; // один отбор = несколько выдач с одним sessionId
+}
+
+export type WarehouseEvent = ReceiveEvent | MoveEvent | AdjustEvent | InventoryEvent | IssueEvent;
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** То, что формирует UI; id и время добавляет createEvent. */
@@ -96,6 +112,7 @@ export type EventDraft = DistributiveOmit<WarehouseEvent, 'id' | 'ts'>;
 export const EVENT_LABEL: Record<WarehouseEvent['type'], string> = {
   RECEIVE: 'Приёмка',
   MOVE: 'Перемещение',
+  ISSUE: 'Выдача',
   ADJUST: 'Корректировка',
   INVENTORY: 'Инвентаризация',
 };
@@ -259,6 +276,25 @@ function step(list: DerivedPosition[], e: WarehouseEvent): string | null {
       return null;
     }
 
+    case 'ISSUE': {
+      const at = checkAddress(e.at);
+      if (!at) return 'Некорректный адрес ячейки';
+      if (!Number.isFinite(e.quantity) || e.quantity <= EPS) return 'Количество к выдаче должно быть больше нуля';
+      const p = findItem(list, at, e.itemKey);
+      if (!p) return `В ячейке ${at} нет товара «${e.itemName}»`;
+      if (p.quantity <= EPS) {
+        return `В ячейке ${at} количество не указано в учёте — сначала проведите инвентаризацию`;
+      }
+      const next = round6(p.quantity - e.quantity);
+      if (next < -EPS) return `Нельзя выдать ${e.quantity}: в ${at} только ${p.quantity}`;
+      if (next <= EPS) remove(list, p);
+      else {
+        p.quantity = next;
+        p.touchedBy = e.id;
+      }
+      return null;
+    }
+
     case 'ADJUST': {
       const at = checkAddress(e.at);
       if (!at) return 'Некорректный адрес ячейки';
@@ -328,6 +364,10 @@ export function describeEvent(e: WarehouseEvent): string {
       return `${e.quantity} × ${e.item.name} → ${e.to}${e.docRef ? ` (накл. ${e.docRef})` : ''}`;
     case 'MOVE':
       return `${e.quantity} × ${e.itemName}: ${e.from} → ${e.to}`;
+    case 'ISSUE': {
+      const who = [e.recipient, e.docRef ? `накл. ${e.docRef}` : ''].filter(Boolean).join(', ');
+      return `${e.quantity} × ${e.itemName}: выдано из ${e.at}${who ? ` (${who})` : ''}`;
+    }
     case 'ADJUST':
       return `${e.at}: ${e.delta > 0 ? '+' : ''}${e.delta} × ${e.itemName} (${REASON_LABEL[e.reason]})`;
     case 'INVENTORY': {

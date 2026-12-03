@@ -32,7 +32,7 @@ const MAX_HITS = 300;
 function tokenize(text: string, fieldName?: string): string[] {
   if (fieldName === 'address') return [text];
   const out: string[] = [];
-  for (const part of text.split(/[\s,;:()"«»\\\/]+/)) {
+  for (const part of text.split(/[\s,;:()"«»\\/]+/)) {
     if (!part) continue;
     out.push(part);
     const sub = part.split(/[-._*]+/).filter(Boolean);

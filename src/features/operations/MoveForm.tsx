@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { buildIndex, suggestSlot } from '../../domain/analytics';
 import { placeableShelvesOf } from '../../config/physicalLayout';
 import { checkAddress, describeEvent, parseQty } from '../../domain/events';
@@ -9,7 +9,8 @@ import type { FormProps } from './types';
 export function MoveForm({ snapshot, operator, notify }: FormProps) {
   const [from, setFrom] = useState('');
   const [pickKey, setPickKey] = useState('');
-  const [qty, setQty] = useState('');
+  // Ручная правка количества привязана к конкретной позиции и остатку: сменился товар — снова подставляется остаток
+  const [qtyEdit, setQtyEdit] = useState<{ key: string; value: string } | null>(null);
   const [to, setTo] = useState('');
   const [note, setNote] = useState('');
 
@@ -20,16 +21,17 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
   // По умолчанию предлагаем переместить всё количество.
   const itemId = item?.id;
   const itemQty = item?.quantity;
-  useEffect(() => {
-    setQty(itemQty === undefined ? '' : String(itemQty));
-  }, [itemId, itemQty]);
+  const editKey = `${itemId}:${itemQty}`;
+  const qty = qtyEdit?.key === editKey ? qtyEdit.value : itemQty === undefined ? '' : String(itemQty);
+  const setQty = (value: string) => setQtyEdit({ key: editKey, value });
 
   const index = useMemo(() => buildIndex(snapshot.positions), [snapshot]);
+  const itemName = item?.name;
   const hint = useMemo(() => {
-    if (!item) return null;
-    const r = suggestSlot(index, item.name, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
+    if (!itemName) return null;
+    const r = suggestSlot(index, itemName, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
     return r.primary ? { address: r.primary.address, reason: r.primary.reason } : null;
-  }, [index, item]);
+  }, [index, itemName]);
 
   function submit() {
     if (!item || !fromAddr) return notify({ kind: 'err', text: 'Укажите исходную ячейку с товаром' });
@@ -46,6 +48,7 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
     if (!res.ok) return notify({ kind: 'err', text: res.error });
     notify({ kind: 'ok', text: `Перемещено: ${describeEvent(res.event)}` });
     setFrom('');
+    setQtyEdit(null);
     setPickKey('');
     setTo('');
     setNote('');

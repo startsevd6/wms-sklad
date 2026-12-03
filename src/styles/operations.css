@@ -59,3 +59,24 @@
 .op-rejected { padding: 8px 12px; border-bottom: 1px solid var(--an-line); background: #fdf4f2; color: var(--an-high); }
 .op-rejected ul { margin: 6px 0 0; padding-left: 18px; color: var(--an-text); }
 .op-more { padding: 8px 12px; margin: 0; }
+/* Выдача / комплектация */
+.op-lines { display: grid; gap: 6px; }
+.op-lines-head,
+.op-line { display: grid; grid-template-columns: 1fr 90px 32px; gap: 6px; align-items: center; }
+.op-lines-head { font-size: 12px; color: #495057; }
+.op-pick-head { margin: 10px 0 6px; font-weight: 600; }
+.op-shortage {
+  margin: 6px 0;
+  padding: 8px 10px;
+  background: #fff4e6;
+  border: 1px solid #ffa94d;
+  border-left: 4px solid #e8590c;
+  font-size: 13px;
+}
+.op-errors { margin: 8px 0; padding: 8px 10px 8px 26px; border: 1px solid #fa5252; background: #fff5f5; font-size: 13px; }
+.op-pick tr.is-done td { color: #868e96; background: #f8f9fa; }
+.op-check { display: flex; gap: 6px; align-items: center; font-size: 13px; }
+
+/* Фильтры журнала */
+.op-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 8px 0; }
+.op-filter-text { flex: 1 1 200px; }

@@ -17,6 +17,8 @@ function journalRow(e: WarehouseEvent, i: number): (string | number)[] {
       return [...head, '', e.to, e.item.name, e.quantity, '', '', '', e.docRef ?? '', note, e.id];
     case 'MOVE':
       return [...head, e.from, e.to, e.itemName, e.quantity, '', '', '', '', note, e.id];
+    case 'ISSUE':
+      return [...head, e.at, e.recipient ?? '', e.itemName, e.quantity, '', '', '', [e.docRef, e.sessionId].filter(Boolean).join(' · '), note, e.id];
     case 'ADJUST':
       return [...head, '', e.at, e.itemName, e.delta, '', '', '', REASON_LABEL[e.reason], note, e.id];
     case 'INVENTORY': {

@@ -5,6 +5,7 @@ import { useEffectiveSnapshot } from '../../store/effective';
 import { formatCm, formatInt, formatRange, type QtySum } from '../../shared/lib/format';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { Placement3DBadge } from '../warehouse-3d/Placement3DBadge';
+import { CellHistory } from './CellHistory';
 import { cellBox } from './geometry';
 
 const STATUS_LABEL: Record<MatchStatus, string> = {
@@ -160,6 +161,9 @@ export function PositionCard() {
       ) : (
         <p className="muted card__empty">Ячейка пуста.</p>
       )}
+
+      {address && <CellHistory address={address} itemKey={position?.itemKey} />}
+
 
       <section className="card__section">
         <h3 className="card__h3">Координаты, см</h3>
