@@ -247,6 +247,16 @@ export function EquipmentTab() {
                     </details>
                   )}
                   <div className="equipment-card__actions">
+                    {device.address && (
+                      <button
+                        type="button"
+                        className="btn equipment-card__locate"
+                        title={`Открыть вкладку «Склад» и показать ячейку ${device.address} в 3D`}
+                        onClick={() => useWarehouseStore.getState().selectAddress(device.address)}
+                      >
+                        Показать на складе
+                      </button>
+                    )}
                     <button type="button" className="btn" onClick={() => edit(device)}>Изменить</button>
                     <button type="button" className="btn" onClick={() => {
                       if (window.confirm(`Удалить устройство «${device.name}» из реестра?`)) deleteDevice(device.id);

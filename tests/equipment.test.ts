@@ -13,6 +13,7 @@ vi.mock('idb-keyval', () => ({
 
 import {
   applyOperationToDevices,
+  EQUIPMENT_STATES,
   manualHistoryEntries,
   migrateStoredDevices,
   parseEquipmentDevice,
@@ -229,6 +230,21 @@ describe('equipment: разбор и миграция сериализованн
     expect(parsed.issuedTo).toBeNull();
     expect(parsed.history).toEqual([]);
     expect(parsed).toMatchObject({ id: 'device-1', name: 'Коммутатор', address: '04-A-01' });
+  });
+
+  it('состояния «Новое» и «Б/у» имеют русские подписи и проходят строгий разбор карточки и истории', () => {
+    expect(EQUIPMENT_STATES.find((item) => item.value === 'new')?.label).toBe('Новое');
+    expect(EQUIPMENT_STATES.find((item) => item.value === 'used')?.label).toBe('Б/у');
+    expect(parseEquipmentDevice({ ...device, state: 'new' }).state).toBe('new');
+    expect(parseEquipmentDevice({ ...device, state: 'used' }).state).toBe('used');
+    const withHistory = {
+      ...device,
+      state: 'used',
+      history: [{ id: 'c-1', ts: 5, source: 'manual', action: 'update', fromState: 'new', toState: 'used' }],
+    };
+    expect(parseEquipmentDevice(withHistory).history[0]).toMatchObject({ fromState: 'new', toState: 'used' });
+    // Старые состояния по-прежнему валидны — расширение списка ничего не ломает.
+    expect(parseEquipmentDevice({ ...device, state: 'working' }).state).toBe('working');
   });
 
   it('parseEquipmentDevice отвергает неизвестное состояние и битую историю', () => {

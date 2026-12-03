@@ -48,3 +48,9 @@
 .equipment-card__history li { padding: 6px 8px; border-left: 2px solid var(--c-border-strong); background: var(--c-surface-2); }
 .equipment-history__head { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .equipment-history__meta { color: var(--c-muted); font-weight: 400; }
+
+
+/* Финальные штрихи: состояния «Новое»/«Б/у» и компактная кнопка «Показать на складе» */
+.equipment-state--new { color: #0f6674; background: #dff3f6; }
+.equipment-state--used { color: #5b5470; background: #eae7f2; }
+.equipment-card__locate { height: 28px; padding: 0 10px; font-size: 12px; }

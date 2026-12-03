@@ -3,10 +3,12 @@
 
 import { checkAddress, EPS, type EventDraft, type WarehouseEvent } from './events';
 
-export type EquipmentState = 'working' | 'issued' | 'repair' | 'faulty' | 'written_off' | 'unknown';
+export type EquipmentState = 'new' | 'working' | 'used' | 'issued' | 'repair' | 'faulty' | 'written_off' | 'unknown';
 
 export const EQUIPMENT_STATES: { value: EquipmentState; label: string }[] = [
+  { value: 'new', label: 'Новое' },
   { value: 'working', label: 'Исправно' },
+  { value: 'used', label: 'Б/у' },
   { value: 'issued', label: 'Выдано / в эксплуатации' },
   { value: 'repair', label: 'На ремонте' },
   { value: 'faulty', label: 'Неисправно' },
