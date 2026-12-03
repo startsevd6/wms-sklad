@@ -25,7 +25,8 @@ interface OperationsState {
   baseFingerprint: string | null;
   journalBlocked: boolean;
   bindToWorkbook: (fingerprint: string) => Promise<boolean>;
-  restoreEmbeddedHistory: (events: WarehouseEvent[], fingerprint: string) => Promise<void>;
+  /** Встроенная история книги (WMS_META). false — журнал принадлежит другой книге и заблокирован, ничего не перезаписано. */
+  restoreEmbeddedHistory: (events: WarehouseEvent[], fingerprint: string) => Promise<boolean>;
   confirmWorkbookBinding: (fingerprint: string) => Promise<void>;
   hydrate: () => Promise<void>;
   addEvent: (event: WarehouseEvent) => void;
@@ -97,10 +98,22 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     await persist(KEY_BASE_FINGERPRINT, fingerprint);
   },
 
-  restoreEmbeddedHistory: async (events, fingerprint) => {
+  restoreEmbeddedHistory: async (embedded, fingerprint) => {
+    await get().hydrate();
+    const { events: local, baseFingerprint } = get();
+    // Непустой локальный журнал другой книги не затираем: блокируем, как это делает реестр оборудования.
+    if (local.length > 0 && baseFingerprint !== fingerprint) {
+      set({ journalBlocked: true });
+      return false;
+    }
+    // Встроенные события уже отражены в остатках книги; локальные, которых в файле нет
+    // (операции после импорта/выгрузки), сохраняем и накатываем поверх.
+    const embeddedIds = new Set(embedded.map((event) => event.id));
+    const events = [...embedded, ...local.filter((event) => !embeddedIds.has(event.id))];
     set({ events, baseFingerprint: fingerprint, journalBlocked: false, hydrated: true });
     await persist(KEY_EVENTS, events);
     await persist(KEY_BASE_FINGERPRINT, fingerprint);
+    return true;
   },
 
   addEvent: (event) => {

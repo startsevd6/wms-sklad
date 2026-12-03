@@ -220,3 +220,54 @@ describe('operationsStore: откат операций с устройствам
     expect(useEquipmentStore.getState().devices[0].address).toBe('05-B-02');
   });
 });
+
+describe('operationsStore: встроенная история книги (WMS_META)', () => {
+  const freshStore = () =>
+    useOperationsStore.setState({ events: [], operator: '', hydrated: false, baseFingerprint: null, journalBlocked: false });
+
+  beforeEach(() => {
+    db.clear();
+    getMock.mockReset();
+    setMock.mockReset();
+    getMock.mockImplementation(async (key: string) => db.get(key));
+    setMock.mockImplementation(async (key: string, value: unknown) => { db.set(key, value); });
+    freshStore();
+    useEquipmentStore.setState({ devices: [], hydrated: false, baseFingerprint: null, equipmentBlocked: false });
+  });
+
+  it('операция после импорта выгруженной книги переживает перезагрузку (повторный init)', async () => {
+    const baked = makeEvent('1');
+    const fresh = makeEvent('2');
+
+    // Импорт выгруженной книги: её история уже зашита в остатки.
+    expect(await useOperationsStore.getState().restoreEmbeddedHistory([baked], 'book-a')).toBe(true);
+    useOperationsStore.getState().addEvent(fresh);
+    await Promise.resolve();
+    expect(db.get('wms:events:v1')).toEqual([baked, fresh]);
+
+    // F5: память очищена, в IndexedDB остался журнал, сохранённая книга снова даёт только [baked].
+    freshStore();
+    await useOperationsStore.getState().hydrate();
+    expect(await useOperationsStore.getState().restoreEmbeddedHistory([baked], 'book-a')).toBe(true);
+
+    expect(useOperationsStore.getState().events).toEqual([baked, fresh]);
+    expect(db.get('wms:events:v1')).toEqual([baked, fresh]);
+    expect(useOperationsStore.getState().journalBlocked).toBe(false);
+  });
+
+  it('выгрузка другой исходной книги блокирует журнал и не перезаписывает события', async () => {
+    const local = makeEvent('1');
+    db.set('wms:events:v1', [local]);
+    db.set('wms:journal-base-fingerprint:v1', 'book-a');
+    await useOperationsStore.getState().hydrate();
+
+    expect(await useOperationsStore.getState().restoreEmbeddedHistory([makeEvent('9')], 'book-b')).toBe(false);
+
+    const state = useOperationsStore.getState();
+    expect(state.journalBlocked).toBe(true);
+    expect(state.events).toEqual([local]);
+    expect(state.baseFingerprint).toBe('book-a');
+    expect(db.get('wms:events:v1')).toEqual([local]);
+    expect(db.get('wms:journal-base-fingerprint:v1')).toBe('book-a');
+  });
+});

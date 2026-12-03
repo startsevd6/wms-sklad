@@ -74,8 +74,7 @@ async function prepareRegistries(parsed: ParsedWorkbook): Promise<RegistryBindin
   await Promise.all([operations.hydrate(), equipment.hydrate()]);
   let journal: boolean;
   if (parsed.hasEmbeddedHistory) {
-    await operations.restoreEmbeddedHistory(parsed.embeddedEvents, parsed.fingerprint);
-    journal = true;
+    journal = await operations.restoreEmbeddedHistory(parsed.embeddedEvents, parsed.fingerprint);
   } else {
     journal = await operations.bindToWorkbook(parsed.fingerprint);
   }
