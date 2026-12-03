@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { isIn3DLayout } from '../../config/physicalLayout';
-import { parseQty } from '../../domain/events';
+import { EPS, parseQty } from '../../domain/events';
 import { knownItemNames, planPicking, resolveItem, type PickLine, type PickPlan, type PickTask } from '../../domain/picking';
 import { submitEvent } from '../../store/effective';
+import { useEquipmentStore } from '../../store/equipmentStore';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { Placement3DBadge } from '../warehouse-3d/Placement3DBadge';
+import { DevicePicker } from './DevicePicker';
+import { autoDeviceIds, cellDevices } from './devicePick';
 import type { FormProps } from './types';
 
 interface LineDraft {
@@ -25,6 +28,7 @@ const taskKey = (t: PickTask) => `${t.address}|${t.itemKey}`;
 export function IssueForm({ snapshot, operator, notify }: FormProps) {
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const setTab = useWarehouseStore((s) => s.setTab);
+  const devices = useEquipmentStore((s) => s.devices);
 
   const [docRef, setDocRef] = useState('');
   const [recipient, setRecipient] = useState('');
@@ -32,6 +36,8 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
   const [plan, setPlan] = useState<ActivePlan | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<string[]>([]);
+  // Выбор устройств на строку отбора: полный отбор предвыбирает карточки, частичный — вручную.
+  const [devicePicks, setDevicePicks] = useState<Record<string, string[]>>({});
 
   const names = useMemo(() => knownItemNames(snapshot.positions), [snapshot]);
 
@@ -45,6 +51,24 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
 
   function removeLine(id: number) {
     setLines((prev) => (prev.length > 1 ? prev.filter((l) => l.id !== id) : prev));
+  }
+
+  /** Устройства ячейки для строки отбора и текущий выбор (предвыбор при полном отборе строки). */
+  function taskDevices(t: PickTask) {
+    const candidates = cellDevices(devices, t.address);
+    const nomenclatureId = snapshot.byAddress.get(t.address)
+      ?.find((p) => p.itemKey === t.itemKey)?.nomenclatureId ?? null;
+    const full = t.available > EPS && t.take >= t.available - EPS;
+    const autoIds = full ? autoDeviceIds(candidates, nomenclatureId) : [];
+    return { candidates, ids: devicePicks[taskKey(t)] ?? autoIds };
+  }
+
+  function toggleDevice(t: PickTask, id: string) {
+    const { ids } = taskDevices(t);
+    setDevicePicks((prev) => ({
+      ...prev,
+      [taskKey(t)]: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+    }));
   }
 
   function build() {
@@ -63,6 +87,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
     if (problems.length > 0) return;
 
     setDone(new Set());
+    setDevicePicks({});
     setPlan({
       ...planPicking(snapshot.positions, request, { isPhysical: isIn3DLayout }),
       sessionId: `PICK-${Date.now().toString(36)}`,
@@ -73,6 +98,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
 
   function issue(t: PickTask): boolean {
     if (!plan) return false;
+    const { ids } = taskDevices(t);
     const res = submitEvent({
       type: 'ISSUE',
       at: t.address,
@@ -83,6 +109,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
       recipient: plan.recipient || undefined,
       sessionId: plan.sessionId,
       operator,
+      deviceIds: ids.length ? ids : undefined,
     });
     if (!res.ok) {
       notify({ kind: 'err', text: `${t.address}: ${res.error}` });
@@ -106,6 +133,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
   function reset() {
     setPlan(null);
     setDone(new Set());
+    setDevicePicks({});
     setErrors([]);
     setLines([{ id: 1, query: '', qty: '' }]);
     setDocRef('');
@@ -216,26 +244,41 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
               )}
               {plan.tasks.map((t, i) => {
                 const isDone = done.has(taskKey(t));
+                const { candidates, ids } = taskDevices(t);
                 return (
-                  <tr key={taskKey(t)} className={isDone ? 'is-done' : undefined}>
-                    <td className="an-num">{i + 1}</td>
-                    <td>
-                      <button type="button" className="an-link" title="Показать ячейку и маршрут" onClick={() => openCell(t.address)}>
-                        {t.address}
-                      </button>
-                      <Placement3DBadge address={t.address} />
-                    </td>
-                    <td className="op-left">{t.itemName}</td>
-                    <td className="an-num"><b>{t.take}</b> из {t.available}</td>
-                    <td className="an-num">{t.remainder}</td>
-                    <td>
-                      {isDone ? (
-                        <span className="tone-ok">✓ выдано</span>
-                      ) : (
-                        <button type="button" className="op-btn-primary" onClick={() => issue(t)}>Отобрано</button>
-                      )}
-                    </td>
-                  </tr>
+                  <Fragment key={taskKey(t)}>
+                    <tr className={isDone ? 'is-done' : undefined}>
+                      <td className="an-num">{i + 1}</td>
+                      <td>
+                        <button type="button" className="an-link" title="Показать ячейку и маршрут" onClick={() => openCell(t.address)}>
+                          {t.address}
+                        </button>
+                        <Placement3DBadge address={t.address} />
+                      </td>
+                      <td className="op-left">{t.itemName}</td>
+                      <td className="an-num"><b>{t.take}</b> из {t.available}</td>
+                      <td className="an-num">{t.remainder}</td>
+                      <td>
+                        {isDone ? (
+                          <span className="tone-ok">✓ выдано</span>
+                        ) : (
+                          <button type="button" className="op-btn-primary" onClick={() => issue(t)}>Отобрано</button>
+                        )}
+                      </td>
+                    </tr>
+                    {!isDone && candidates.length > 0 && (
+                      <tr className="op-device-row">
+                        <td colSpan={6}>
+                          <DevicePicker
+                            compact
+                            devices={candidates}
+                            selectedIds={ids}
+                            onToggle={(id) => toggleDevice(t, id)}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
                 );
               })}
               </tbody>

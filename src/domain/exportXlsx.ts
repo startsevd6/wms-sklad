@@ -2,10 +2,12 @@ import * as XLSX from 'xlsx';
 import { strToU8, strFromU8, unzipSync, zipSync } from 'fflate';
 import { formatAddress } from './address';
 import type { Position } from './types';
+import type { EquipmentDevice } from './equipment';
 import { EVENT_LABEL, REASON_LABEL, type DerivedPosition, type WarehouseEvent } from './events';
 
 const META_SHEET = 'WMS_META';
 const JOURNAL_SHEET = 'Журнал_операций';
+const EQUIPMENT_SHEET = 'WMS_EQUIPMENT';
 
 function xmlEscape(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -196,6 +198,7 @@ export function buildUpdatedWorkbook(
   positions: readonly DerivedPosition[],
   events: readonly WarehouseEvent[],
   fingerprint = '',
+  devices?: readonly EquipmentDevice[],
 ): ArrayBuffer {
   const files = unzipSync(new Uint8Array(sourceBuffer));
   const stockPath = getSheetPath(files, 'Sklad');
@@ -238,6 +241,17 @@ export function buildUpdatedWorkbook(
   const metaRows = [['WMS_EXPORT_V2', fingerprint], ...events.map((event) => [JSON.stringify(event)])];
   ensureSheet(files, META_SHEET, worksheetXml(metaRows), 'veryHidden');
 
+  // Реестр оборудования — отдельный скрытый лист: формат WMS_META (WMS_EXPORT_V2) не меняется.
+  // Лист перезаписывается даже при пустом реестре, чтобы удалённые карточки не «воскресали»
+  // из старой книги-источника. Если devices не передан (legacy-вызов), лист источника не трогаем.
+  if (devices) {
+    const equipmentRows = [
+      ['WMS_EQUIPMENT_V1', fingerprint],
+      ...devices.map((device) => [JSON.stringify(device)]),
+    ];
+    ensureSheet(files, EQUIPMENT_SHEET, worksheetXml(equipmentRows), 'veryHidden');
+  }
+
   const output = zipSync(files, { level: 6 });
   return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
 }
@@ -249,8 +263,9 @@ export function downloadWorkbook(
   events: readonly WarehouseEvent[],
   filename = 'sklad-obnovlennyy.xlsx',
   fingerprint = '',
+  devices?: readonly EquipmentDevice[],
 ): void {
-  const output = buildUpdatedWorkbook(sourceBuffer, sourcePositions, positions, events, fingerprint);
+  const output = buildUpdatedWorkbook(sourceBuffer, sourcePositions, positions, events, fingerprint, devices);
   const blob = new Blob([output], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');

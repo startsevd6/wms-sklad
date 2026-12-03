@@ -1,62 +1,192 @@
 import { create } from 'zustand';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
 import type { EquipmentDevice, EquipmentDraft } from '../domain/equipment';
-import { validateEquipment } from '../domain/equipment';
+import {
+  applyOperationToDevices,
+  manualHistoryEntries,
+  migrateStoredDevices,
+  revertOperationOnDevices,
+  validateEquipment,
+} from '../domain/equipment';
+import type { WarehouseEvent } from '../domain/events';
 
 const KEY_EQUIPMENT = 'wms:equipment:v1';
+const KEY_BASE_FINGERPRINT = 'wms:equipment-base-fingerprint:v1';
+let hydration: Promise<void> | null = null;
+
+async function persist(key: string, value: unknown): Promise<void> {
+  try {
+    await idbSet(key, value);
+  } catch (error) {
+    console.error('IndexedDB: не удалось сохранить', key, error);
+  }
+}
+
+export const EQUIPMENT_BLOCKED_TEXT =
+  'Реестр оборудования привязан к другой исходной книге. Загрузите исходную книгу реестра, подтвердите привязку после проверки или очистите реестр.';
 
 interface EquipmentStateStore {
   devices: EquipmentDevice[];
   hydrated: boolean;
+  /** Отпечаток книги, к которой привязан реестр (адреса устройств ссылаются на её ячейки). */
+  baseFingerprint: string | null;
+  equipmentBlocked: boolean;
   hydrate: () => Promise<void>;
   saveDevice: (draft: EquipmentDraft, id?: string) => string | null;
   deleteDevice: (id: string) => void;
+  /** Синхронизация карточек со складской операцией (MOVE/ISSUE/ADJUST WRITE_OFF c deviceIds). */
+  applyOperation: (event: WarehouseEvent) => void;
+  /** Откат изменений операции («Отменить последнее» в журнале). */
+  revertOperation: (eventId: string) => void;
+  /**
+   * Привязка к книге — зеркало журнала операций: пустой реестр принимает fingerprint,
+   * совпадение разблокирует, другая книга блокирует до явного подтверждения или очистки.
+   * embedded — реестр из листа WMS_EQUIPMENT (merge по id, побеждает свежий updatedAt).
+   */
+  bindToWorkbook: (fingerprint: string, embedded?: EquipmentDevice[] | null) => Promise<boolean>;
+  restoreEmbedded: (devices: EquipmentDevice[], fingerprint: string) => Promise<void>;
+  confirmWorkbookBinding: (fingerprint: string) => Promise<void>;
+  clearDevices: () => void;
 }
 
 export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
   devices: [],
   hydrated: false,
+  baseFingerprint: null,
+  equipmentBlocked: false,
 
   hydrate: async () => {
     if (get().hydrated) return;
-    try {
-      const devices = await idbGet<EquipmentDevice[]>(KEY_EQUIPMENT);
-      set({ devices: devices ?? [], hydrated: true });
-    } catch (error) {
-      console.error('Не удалось загрузить реестр оборудования', error);
-      set({ hydrated: true });
-    }
+    if (hydration) return hydration;
+
+    hydration = (async () => {
+      try {
+        const [stored, baseFingerprint] = await Promise.all([
+          idbGet<unknown>(KEY_EQUIPMENT),
+          idbGet<string>(KEY_BASE_FINGERPRINT),
+        ]);
+        set((s) => {
+          const saved = migrateStoredDevices(stored);
+          const savedIds = new Set(saved.map((device) => device.id));
+          // Карточки, добавленные до завершения hydrate, не теряем.
+          const pending = s.devices.filter((device) => !savedIds.has(device.id));
+          return {
+            devices: [...saved, ...pending],
+            baseFingerprint: s.baseFingerprint ?? baseFingerprint ?? null,
+            hydrated: true,
+          };
+        });
+      } catch (error) {
+        console.error('Не удалось загрузить реестр оборудования', error);
+        set({ hydrated: true });
+      } finally {
+        hydration = null;
+      }
+    })();
+
+    await hydration;
   },
 
   saveDevice: (draft, id) => {
+    if (get().equipmentBlocked) return EQUIPMENT_BLOCKED_TEXT;
     const devices = get().devices;
     const error = validateEquipment(draft, devices, id);
     if (error) return error;
 
     const now = Date.now();
     const previous = id ? devices.find((device) => device.id === id) : undefined;
-    const device: EquipmentDevice = {
+    const trimmed: EquipmentDraft = {
       ...draft,
       name: draft.name.trim(),
       manufacturer: draft.manufacturer.trim(),
       model: draft.model.trim(),
       serialNumber: draft.serialNumber.trim(),
       notes: draft.notes.trim(),
+      issuedTo: draft.issuedTo?.trim() || null,
+    };
+    const device: EquipmentDevice = {
+      ...trimmed,
       id: previous?.id ?? globalThis.crypto.randomUUID(),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
+      history: [...(previous?.history ?? []), ...manualHistoryEntries(previous ?? null, trimmed, now)],
     };
     const next = previous
       ? devices.map((item) => item.id === id ? device : item)
       : [device, ...devices];
     set({ devices: next });
-    void idbSet(KEY_EQUIPMENT, next).catch((error) => console.error('Не удалось сохранить реестр оборудования', error));
+    void persist(KEY_EQUIPMENT, next);
     return null;
   },
 
   deleteDevice: (id) => {
+    if (get().equipmentBlocked) return;
     const next = get().devices.filter((device) => device.id !== id);
     set({ devices: next });
-    void idbSet(KEY_EQUIPMENT, next).catch((error) => console.error('Не удалось сохранить реестр оборудования', error));
+    void persist(KEY_EQUIPMENT, next);
+  },
+
+  applyOperation: (event) => {
+    if (get().equipmentBlocked) return;
+    const devices = get().devices;
+    const next = applyOperationToDevices(devices, event);
+    if (next === devices) return;
+    set({ devices: next });
+    void persist(KEY_EQUIPMENT, next);
+  },
+
+  revertOperation: (eventId) => {
+    const devices = get().devices;
+    const next = revertOperationOnDevices(devices, eventId);
+    if (next === devices) return;
+    set({ devices: next });
+    void persist(KEY_EQUIPMENT, next);
+  },
+
+  bindToWorkbook: async (fingerprint, embedded) => {
+    await get().hydrate();
+    const { devices, baseFingerprint } = get();
+    if (embedded) {
+      if (devices.length > 0 && baseFingerprint !== null && baseFingerprint !== fingerprint) {
+        set({ equipmentBlocked: true });
+        return false;
+      }
+      await get().restoreEmbedded(embedded, fingerprint);
+      return true;
+    }
+    if (devices.length === 0) {
+      set({ baseFingerprint: fingerprint, equipmentBlocked: false });
+      await persist(KEY_BASE_FINGERPRINT, fingerprint);
+      return true;
+    }
+    if (baseFingerprint === fingerprint) {
+      set({ equipmentBlocked: false });
+      return true;
+    }
+    set({ equipmentBlocked: true });
+    return false;
+  },
+
+  restoreEmbedded: async (embedded, fingerprint) => {
+    // Идемпотентный merge по id: побеждает карточка со свежим updatedAt.
+    const byId = new Map(get().devices.map((device) => [device.id, device]));
+    for (const device of embedded) {
+      const current = byId.get(device.id);
+      if (!current || device.updatedAt >= current.updatedAt) byId.set(device.id, device);
+    }
+    const next = [...byId.values()];
+    set({ devices: next, baseFingerprint: fingerprint, equipmentBlocked: false, hydrated: true });
+    await persist(KEY_EQUIPMENT, next);
+    await persist(KEY_BASE_FINGERPRINT, fingerprint);
+  },
+
+  confirmWorkbookBinding: async (fingerprint) => {
+    set({ baseFingerprint: fingerprint, equipmentBlocked: false });
+    await persist(KEY_BASE_FINGERPRINT, fingerprint);
+  },
+
+  clearDevices: () => {
+    set({ devices: [] });
+    void persist(KEY_EQUIPMENT, []);
   },
 }));

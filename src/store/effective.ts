@@ -1,6 +1,8 @@
 import { useEffect, useMemo } from 'react';
 import { useWarehouseStore } from './warehouseStore';
 import { useOperationsStore } from './operationsStore';
+import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from './equipmentStore';
+import { validateOperationDevices } from '../domain/equipment';
 import { adaptPositions } from '../domain/positionAdapter';
 import { createPositionIndex } from '../features/search/searchIndex';
 import type { ParsedWorkbook, ResolvedMatch } from '../domain/types';
@@ -95,10 +97,18 @@ export function submitEvent(draft: EventDraft): SubmitResult {
   if (!draft.operator.trim()) {
     return { ok: false, error: 'Укажите оператора (поле «Оператор» вверху): без него операция не попадёт в журнал' };
   }
+  const equipment = useEquipmentStore.getState();
+  if (equipment.equipmentBlocked) {
+    return { ok: false, error: EQUIPMENT_BLOCKED_TEXT };
+  }
+  const deviceError = validateOperationDevices(equipment.devices, draft);
+  if (deviceError) return { ok: false, error: deviceError };
   const snap = getEffectiveSnapshot();
   const event = createEvent({ ...draft, operator: draft.operator.trim() });
   const error = validateEvent(snap.positions, event);
   if (error) return { ok: false, error };
   useOperationsStore.getState().addEvent(event);
+  // Карточки привязанных устройств обновляются вместе с журналом (адрес, статус, история).
+  useEquipmentStore.getState().applyOperation(event);
   return { ok: true, event };
 }

@@ -3,6 +3,7 @@ import { get as idbGet, set as idbSet } from 'idb-keyval';
 import { downloadWorkbook } from '../domain/exportXlsx';
 import type { DerivedPosition, WarehouseEvent } from '../domain/events';
 import type { ParsedWorkbook } from '../domain/types';
+import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from './equipmentStore';
 
 const KEY_EVENTS = 'wms:events:v1';
 const KEY_OPERATOR = 'wms:operator:v1';
@@ -116,6 +117,8 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     const next = events.slice(0, -1);
     set({ events: next });
     void persist(KEY_EVENTS, next);
+    // Откат операции возвращает и карточки привязанных устройств (адрес/статус/передачу).
+    useEquipmentStore.getState().revertOperation(last.id);
     return last;
   },
 
@@ -136,6 +139,8 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
 
   exportXlsx: (parsed, positions, filename = 'sklad-obnovlennyy.xlsx') => {
     if (get().journalBlocked) throw new Error('Экспорт заблокирован: журнал не соответствует исходной книге.');
-    downloadWorkbook(parsed.sourceBuffer, parsed.positions, positions, get().events, filename, parsed.fingerprint);
+    const equipment = useEquipmentStore.getState();
+    if (equipment.equipmentBlocked) throw new Error(`Экспорт заблокирован: ${EQUIPMENT_BLOCKED_TEXT}`);
+    downloadWorkbook(parsed.sourceBuffer, parsed.positions, positions, get().events, filename, parsed.fingerprint, equipment.devices);
   },
 }));

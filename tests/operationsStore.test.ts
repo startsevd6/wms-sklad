@@ -12,6 +12,8 @@ vi.mock('idb-keyval', () => ({
 }));
 
 import { useOperationsStore } from '../src/store/operationsStore';
+import { useEquipmentStore } from '../src/store/equipmentStore';
+import type { EquipmentDevice } from '../src/domain/equipment';
 import type { WarehouseEvent } from '../src/domain/events';
 
 const makeEvent = (id: string): WarehouseEvent => ({
@@ -46,6 +48,7 @@ describe('operationsStore: журнал и сохранение', () => {
       baseFingerprint: null,
       journalBlocked: false,
     });
+    useEquipmentStore.setState({ devices: [], hydrated: false, baseFingerprint: null, equipmentBlocked: false });
   });
 
   it('восстанавливает журнал и имя оператора из IndexedDB', async () => {
@@ -168,5 +171,52 @@ describe('operationsStore: журнал и сохранение', () => {
     await hydration;
 
     expect(useOperationsStore.getState().events).toEqual([persisted, fresh]);
+  });
+});
+
+describe('operationsStore: откат операций с устройствами', () => {
+  const device: EquipmentDevice = {
+    id: 'device-1', name: 'Коммутатор', manufacturer: 'Eltex', model: 'MES-2324',
+    serialNumber: 'SN-001', state: 'working', address: '04-A-01', catalogId: null,
+    issuedTo: null, notes: '', createdAt: 1, updatedAt: 1, history: [],
+  };
+  const moveEvent: WarehouseEvent = {
+    id: 'move-1', ts: 100, operator: 'test', type: 'MOVE',
+    from: '04-A-01', to: '05-B-02', itemKey: 't:коммутатор', itemName: 'Коммутатор',
+    quantity: 1, deviceIds: ['device-1'],
+  };
+
+  beforeEach(() => {
+    db.clear();
+    getMock.mockReset();
+    setMock.mockReset();
+    getMock.mockImplementation(async (key: string) => db.get(key));
+    setMock.mockImplementation(async (key: string, value: unknown) => { db.set(key, value); });
+    useOperationsStore.setState({ events: [], operator: '', hydrated: true, baseFingerprint: null, journalBlocked: false });
+    useEquipmentStore.setState({ devices: [device], hydrated: true, baseFingerprint: null, equipmentBlocked: false });
+  });
+
+  it('«Отменить последнее» возвращает карточку устройства в прежнюю ячейку', async () => {
+    useEquipmentStore.getState().applyOperation(moveEvent);
+    useOperationsStore.getState().addEvent(moveEvent);
+    expect(useEquipmentStore.getState().devices[0].address).toBe('05-B-02');
+
+    expect(useOperationsStore.getState().undoLastEvent()).toEqual(moveEvent);
+    await Promise.resolve();
+
+    const restored = useEquipmentStore.getState().devices[0];
+    expect(restored.address).toBe('04-A-01');
+    expect(restored.history[restored.history.length - 1]).toMatchObject({ action: 'revert', eventId: 'move-1' });
+    expect((db.get('wms:equipment:v1') as EquipmentDevice[])[0].address).toBe('04-A-01');
+  });
+
+  it('очистка журнала не откатывает текущее состояние устройств', () => {
+    useEquipmentStore.getState().applyOperation(moveEvent);
+    useOperationsStore.getState().addEvent(moveEvent);
+
+    useOperationsStore.getState().clearEvents();
+
+    expect(useOperationsStore.getState().events).toEqual([]);
+    expect(useEquipmentStore.getState().devices[0].address).toBe('05-B-02');
   });
 });

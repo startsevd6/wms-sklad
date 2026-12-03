@@ -13,6 +13,7 @@ import {
 } from '../../domain/constants';
 import { formatAddress } from '../../domain/address';
 import type { WarehouseEvent } from '../../domain/events';
+import { parseEquipmentDevice, type EquipmentDevice } from '../../domain/equipment';
 import type {
   BaseMatch,
   CatalogItem,
@@ -45,7 +46,7 @@ export function assertXlsxBuffer(buffer: ArrayBuffer): void {
 
 function workbookFingerprint(wb: XLSX.WorkBook): string {
   const content = wb.SheetNames
-    .filter((name) => name !== 'WMS_META' && name !== 'Журнал_операций')
+    .filter((name) => name !== 'WMS_META' && name !== 'Журнал_операций' && name !== 'WMS_EQUIPMENT')
     .sort()
     .map((name) => {
       const sheet = wb.Sheets[name]!;
@@ -633,10 +634,29 @@ export function parseWorkbook(
       })
     : [];
 
+  // Реестр оборудования: отдельный скрытый лист, формат WMS_META не затрагивается.
+  const equipmentSheet = wb.Sheets['WMS_EQUIPMENT'];
+  const equipmentRows = equipmentSheet
+    ? XLSX.utils.sheet_to_json<unknown[]>(equipmentSheet, { header: 1, defval: null })
+    : [];
+  const hasEmbeddedEquipment = equipmentRows[0]?.[0] === 'WMS_EQUIPMENT_V1';
+  const embeddedEquipment: EquipmentDevice[] = hasEmbeddedEquipment
+    ? equipmentRows.slice(1).map((row, index) => {
+        if (typeof row[0] !== 'string') throw new Error(`Повреждена запись реестра WMS_EQUIPMENT, строка ${index + 2}.`);
+        try {
+          return parseEquipmentDevice(JSON.parse(row[0]));
+        } catch {
+          throw new Error(`Не удалось прочитать реестр оборудования WMS_EQUIPMENT, строка ${index + 2}. Книга не загружена, чтобы не потерять данные.`);
+        }
+      })
+    : [];
+
   return {
     sourceBuffer: buffer.slice(0),
     embeddedEvents,
     hasEmbeddedHistory,
+    embeddedEquipment,
+    hasEmbeddedEquipment,
     fingerprint,
     fileName,
     source,

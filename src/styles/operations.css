@@ -80,3 +80,13 @@
 /* Фильтры журнала */
 .op-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 8px 0; }
 .op-filter-text { flex: 1 1 200px; }
+
+/* Устройства реестра в формах операций (чек-лист серийных номеров) */
+.op-devices { display: grid; gap: 6px; margin: 0; padding: 8px 10px; border: 1px dashed var(--an-line-strong); border-radius: 2px; }
+.op-devices legend { padding: 0 4px; font-size: 12px; color: #495057; }
+.op-device { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.op-device input { margin: 0; }
+.op-devices-hint { font-size: 11px; }
+.op-devices--compact { border: 0; padding: 2px 0; }
+.op-device-row td { background: #fbfcfe; padding-top: 0; text-align: left; }
+.op-dev-count { font-size: 11px; font-weight: 400; }

@@ -6,6 +6,7 @@ import { applyEvents, getUnappliedEvents, itemRefOf, newItemRef, type InventoryE
 import { adaptPositions } from '../src/domain/positionAdapter';
 import { buildUpdatedWorkbook } from '../src/domain/exportXlsx';
 import { parseWorkbook } from '../src/features/import/parseWorkbook';
+import { applyOperationToDevices, type EquipmentDevice } from '../src/domain/equipment';
 
 const sourceBytes = readFileSync(new URL('./fixtures/sklad.xlsx', import.meta.url));
 const sourceBuffer = sourceBytes.buffer.slice(
@@ -185,5 +186,106 @@ describe('экспорт обновлённой книги заказчика', 
       expect(outputZip[path]).toBeDefined();
       expect(Array.from(outputZip[path]!)).toEqual(Array.from(originalZip[path]!));
     }
+  });
+});
+
+describe('экспорт и импорт реестра оборудования (WMS_EQUIPMENT)', () => {
+  const sampleDevice: EquipmentDevice = {
+    id: 'dev-e2e-1', name: 'Коммутатор', manufacturer: 'Eltex', model: 'MES-2324',
+    serialNumber: 'SN-RT-1', state: 'working', address: '01-A-01', catalogId: null,
+    issuedTo: null, notes: 'round-trip', createdAt: 10, updatedAt: 10, history: [],
+  };
+
+  function setup() {
+    const source = smallWorkbook('2шт');
+    const parsed = parseWorkbook(source, 'small.xlsx', 'upload');
+    const base = applyEvents(adaptPositions(parsed.positions, undefined, parsed.catalog), []);
+    return { source, parsed, base };
+  }
+
+  it('сохраняет карточки с историей и восстанавливает их при повторном импорте, не меняя WMS_EXPORT_V2', () => {
+    const { source, parsed, base } = setup();
+    const item = base.positions[0]!;
+    const move: WarehouseEvent = {
+      id: 'eq-move', ts: 1_800_000_000_000, operator: 'Тест', type: 'MOVE',
+      from: '01-A-01', to: '01-A-02', itemKey: item.itemKey, itemName: item.name,
+      quantity: 2, deviceIds: [sampleDevice.id],
+    };
+    const devices = applyOperationToDevices([sampleDevice], move, 1_800_000_000_000);
+    const updated = applyEvents(base.positions, [move]);
+    const output = buildUpdatedWorkbook(source, parsed.positions, updated.positions, [move], parsed.fingerprint, devices);
+
+    const book = XLSX.read(new Uint8Array(output), { type: 'array' });
+    expect(book.SheetNames).toContain('WMS_EQUIPMENT');
+    expect(book.Workbook?.Sheets?.find((sheet) => sheet.name === 'WMS_EQUIPMENT')?.Hidden).toBe(2);
+    const equipmentRows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.WMS_EQUIPMENT!, { header: 1, defval: null });
+    expect(equipmentRows[0]).toEqual(['WMS_EQUIPMENT_V1', parsed.fingerprint]);
+    // Формат WMS_META остаётся прежним: заголовок V2 + по одному событию в строке.
+    const metaRows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.WMS_META!, { header: 1, defval: null });
+    expect(metaRows[0]?.[0]).toBe('WMS_EXPORT_V2');
+    expect(metaRows).toHaveLength(2);
+
+    const imported = parseWorkbook(output, 'with-equipment.xlsx', 'upload');
+    expect(imported.hasEmbeddedEquipment).toBe(true);
+    expect(imported.embeddedEquipment).toEqual(devices);
+    expect(imported.embeddedEquipment[0].history).toHaveLength(1);
+    expect(imported.embeddedEquipment[0].history[0]).toMatchObject({ action: 'move', eventId: 'eq-move' });
+    expect(imported.fingerprint).toBe(parsed.fingerprint);
+    expect(imported.embeddedEvents).toEqual([move]);
+  });
+
+  it('пустой реестр пишется заголовком и не воскрешает удалённые карточки при повторном экспорте', () => {
+    const { source, parsed, base } = setup();
+    const first = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
+    const imported = parseWorkbook(first, 'first.xlsx', 'upload');
+    expect(imported.embeddedEquipment).toEqual([sampleDevice]);
+
+    // Реестр очистили и экспортировали снова из той же книги-источника.
+    const second = buildUpdatedWorkbook(imported.sourceBuffer, imported.positions, base.positions, [], imported.fingerprint, []);
+    const book = XLSX.read(new Uint8Array(second), { type: 'array' });
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(book.Sheets.WMS_EQUIPMENT!, { header: 1, defval: null });
+    expect(rows).toEqual([['WMS_EQUIPMENT_V1', parsed.fingerprint]]);
+    const reimported = parseWorkbook(second, 'second.xlsx', 'upload');
+    expect(reimported.hasEmbeddedEquipment).toBe(true);
+    expect(reimported.embeddedEquipment).toEqual([]);
+  });
+
+  it('старая книга WMS_EXPORT_V2 без листа оборудования импортируется как раньше', () => {
+    const { source, parsed, base } = setup();
+    const output = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint);
+    const book = XLSX.read(new Uint8Array(output), { type: 'array' });
+    expect(book.SheetNames).not.toContain('WMS_EQUIPMENT');
+    const imported = parseWorkbook(output, 'legacy-v2.xlsx', 'upload');
+    expect(imported.hasEmbeddedEquipment).toBe(false);
+    expect(imported.embeddedEquipment).toEqual([]);
+    expect(imported.fingerprint).toBe(parsed.fingerprint);
+  });
+
+  it('fingerprint исходной книги не зависит от реестра оборудования', () => {
+    const { source, parsed, base } = setup();
+    const withDevices = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
+    const withoutDevices = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, []);
+    const a = parseWorkbook(withDevices, 'a.xlsx', 'upload');
+    const b = parseWorkbook(withoutDevices, 'b.xlsx', 'upload');
+    expect(a.fingerprint).toBe(parsed.fingerprint);
+    expect(b.fingerprint).toBe(parsed.fingerprint);
+  });
+
+  it('legacy-вызов без devices не трогает лист оборудования книги-источника', () => {
+    const { source, parsed, base } = setup();
+    const first = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
+    const imported = parseWorkbook(first, 'first.xlsx', 'upload');
+    const second = buildUpdatedWorkbook(imported.sourceBuffer, imported.positions, base.positions, [], imported.fingerprint);
+    const reimported = parseWorkbook(second, 'second.xlsx', 'upload');
+    expect(reimported.embeddedEquipment).toEqual([sampleDevice]);
+  });
+
+  it('повреждённая запись реестра прерывает импорт с понятной ошибкой', () => {
+    const { source, parsed, base } = setup();
+    const output = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
+    const book = XLSX.read(new Uint8Array(output), { type: 'array' });
+    book.Sheets.WMS_EQUIPMENT!.A2 = { t: 's', v: '{битый json' };
+    const broken = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    expect(() => parseWorkbook(broken, 'broken.xlsx', 'upload')).toThrow('реестр оборудования WMS_EQUIPMENT');
   });
 });

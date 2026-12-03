@@ -3,7 +3,9 @@ import { RACKS } from '../../domain/analytics';
 import { EPS, parseQty } from '../../domain/events';
 import { lastCheckMap } from '../../domain/history';
 import { submitEvent } from '../../store/effective';
+import { useEquipmentStore } from '../../store/equipmentStore';
 import { useOperationsStore } from '../../store/operationsStore';
+import { linkedCellDevices } from './devicePick';
 import type { FormProps } from './types';
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
@@ -11,6 +13,7 @@ const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('ru-RU');
 
 export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
   const events = useOperationsStore((s) => s.events);
+  const devices = useEquipmentStore((s) => s.devices);
   const [rack, setRack] = useState('03');
   const [facts, setFacts] = useState<Record<string, string>>({});
   const [onlyUnchecked, setOnlyUnchecked] = useState(false);
@@ -146,11 +149,24 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
             const cls = d === null ? '' : Math.abs(d) <= EPS ? 'tone-ok' : 'tone-err';
             const unknownQty = p.quantity <= EPS;
             const last = checkedAt(p);
+            // Инвентаризация не меняет карточки устройств: только подсказка о расхождении количества.
+            const deviceCount = linkedCellDevices(devices, p.address, p.nomenclatureId).length;
+            const deviceMismatch = deviceCount > 0 && !unknownQty && Math.abs(deviceCount - p.quantity) > EPS;
             return (
               <tr key={p.id} className={p.origin === 'event' ? 'is-new' : undefined}>
                 <td className="an-num">{p.address}</td>
                 <td className="op-left">{p.name}</td>
-                <td className="an-num">{unknownQty ? <span className="an-muted" title="В Excel количество не указано">не указано</span> : p.quantity}</td>
+                <td className="an-num">
+                  {unknownQty ? <span className="an-muted" title="В Excel количество не указано">не указано</span> : p.quantity}
+                  {deviceCount > 0 && (
+                    <div
+                      className={deviceMismatch ? 'tone-warn op-dev-count' : 'an-muted op-dev-count'}
+                      title="Привязанные карточки оборудования в ячейке. Инвентаризация их не меняет — сверьте серийные номера вручную."
+                    >
+                      устройств: {deviceCount}{deviceMismatch ? ' ≠ остаток' : ''}
+                    </div>
+                  )}
+                </td>
                 <td className={last === undefined ? 'an-muted' : undefined}>
                   {last === undefined ? 'не проверялось' : fmtDate(last)}
                 </td>

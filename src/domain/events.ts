@@ -62,6 +62,8 @@ export interface MoveEvent extends EventBase {
   itemKey: string;
   itemName: string;
   quantity: number;
+  /** Привязанные устройства реестра, которые едут вместе с товаром. На остатки не влияет. */
+  deviceIds?: string[];
 }
 
 export type AdjustReason = 'WRITE_OFF' | 'CORRECTION';
@@ -74,6 +76,8 @@ export interface AdjustEvent extends EventBase {
   itemName: string;
   delta: number;
   reason: AdjustReason;
+  /** Списываемые устройства реестра (только для reason = WRITE_OFF). На остатки не влияет. */
+  deviceIds?: string[];
 }
 
 /** Результат инвентаризации: фактический остаток (абсолют), план сохраняем для аудита. */
@@ -101,6 +105,8 @@ export interface IssueEvent extends EventBase {
   docRef?: string; // номер заказа / накладной
   recipient?: string; // получатель / участок / бригада
   sessionId?: string; // один отбор = несколько выдач с одним sessionId
+  /** Выдаваемые устройства реестра: карточки получают статус «Выдано» и адрес null. На остатки не влияет. */
+  deviceIds?: string[];
 }
 
 export type WarehouseEvent = ReceiveEvent | MoveEvent | AdjustEvent | InventoryEvent | IssueEvent;
@@ -368,18 +374,21 @@ export function validateEvent(positions: readonly DerivedPosition[], e: Warehous
   return step(positions.map((p) => ({ ...p })), e);
 }
 
+const devicesSuffix = (e: WarehouseEvent): string =>
+  'deviceIds' in e && e.deviceIds?.length ? ` · устройств: ${e.deviceIds.length}` : '';
+
 export function describeEvent(e: WarehouseEvent): string {
   switch (e.type) {
     case 'RECEIVE':
       return `${e.quantity} × ${e.item.name} → ${e.to}${e.docRef ? ` (накл. ${e.docRef})` : ''}`;
     case 'MOVE':
-      return `${e.quantity} × ${e.itemName}: ${e.from} → ${e.to}`;
+      return `${e.quantity} × ${e.itemName}: ${e.from} → ${e.to}${devicesSuffix(e)}`;
     case 'ISSUE': {
       const who = [e.recipient, e.docRef ? `накл. ${e.docRef}` : ''].filter(Boolean).join(', ');
-      return `${e.quantity} × ${e.itemName}: выдано из ${e.at}${who ? ` (${who})` : ''}`;
+      return `${e.quantity} × ${e.itemName}: выдано из ${e.at}${who ? ` (${who})` : ''}${devicesSuffix(e)}`;
     }
     case 'ADJUST':
-      return `${e.at}: ${e.delta > 0 ? '+' : ''}${e.delta} × ${e.itemName} (${REASON_LABEL[e.reason]})`;
+      return `${e.at}: ${e.delta > 0 ? '+' : ''}${e.delta} × ${e.itemName} (${REASON_LABEL[e.reason]})${devicesSuffix(e)}`;
     case 'INVENTORY': {
       const d = round6(e.fact - e.plan);
       return `${e.at}: ${e.itemName} — план ${e.plan}, факт ${e.fact}${Math.abs(d) > EPS ? ` (Δ ${d > 0 ? '+' : ''}${d})` : ' ✓'}`;

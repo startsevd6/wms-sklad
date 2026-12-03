@@ -6,6 +6,7 @@ import { assertXlsxBuffer, parseWorkbook } from '../features/import/parseWorkboo
 import type { PositionIndex } from '../features/search/searchIndex';
 import { deriveFrom } from './derive';
 import { useOperationsStore } from './operationsStore';
+import { useEquipmentStore } from './equipmentStore';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
 export type Tab = 'warehouse' | 'equipment' | 'operations' | 'analytics' | 'report';
@@ -57,14 +58,40 @@ interface WarehouseState {
   openReportFor: (nameKey: string) => void;
 }
 
-async function prepareJournal(parsed: ParsedWorkbook): Promise<boolean> {
+const JOURNAL_MISMATCH_TEXT =
+  'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.';
+const EQUIPMENT_MISMATCH_TEXT =
+  'Реестр оборудования относится к другой исходной книге. Карточки сохранены, но операции с устройствами заблокированы. Загрузите исходную книгу реестра, подтвердите привязку на вкладке «Оборудование» или очистите реестр.';
+
+interface RegistryBinding {
+  journal: boolean;
+  equipment: boolean;
+}
+
+async function prepareRegistries(parsed: ParsedWorkbook): Promise<RegistryBinding> {
   const operations = useOperationsStore.getState();
-  await operations.hydrate();
+  const equipment = useEquipmentStore.getState();
+  await Promise.all([operations.hydrate(), equipment.hydrate()]);
+  let journal: boolean;
   if (parsed.hasEmbeddedHistory) {
     await operations.restoreEmbeddedHistory(parsed.embeddedEvents, parsed.fingerprint);
-    return true;
+    journal = true;
+  } else {
+    journal = await operations.bindToWorkbook(parsed.fingerprint);
   }
-  return operations.bindToWorkbook(parsed.fingerprint);
+  const equipmentOk = await equipment.bindToWorkbook(
+    parsed.fingerprint,
+    parsed.hasEmbeddedEquipment ? parsed.embeddedEquipment : null,
+  );
+  return { journal, equipment: equipmentOk };
+}
+
+function bindingNotice(binding: RegistryBinding): Notice | null {
+  if (binding.journal && binding.equipment) return null;
+  if (!binding.journal && !binding.equipment) {
+    return { kind: 'error', text: `${JOURNAL_MISMATCH_TEXT} ${EQUIPMENT_MISMATCH_TEXT}` };
+  }
+  return { kind: 'error', text: binding.journal ? EQUIPMENT_MISMATCH_TEXT : JOURNAL_MISMATCH_TEXT };
 }
 
 function errorText(e: unknown): string {
@@ -120,13 +147,10 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
           console.warn('Сохранённая книга не разобралась, берём sklad.xlsx из public/', e);
         }
         if (parsed) {
-          const compatible = await prepareJournal(parsed);
+          const binding = await prepareRegistries(parsed);
           set({
             ...applied(parsed, links),
-            notice: compatible ? null : {
-              kind: 'error',
-              text: 'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.',
-            },
+            notice: bindingNotice(binding),
           });
           return;
         }
@@ -138,13 +162,10 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
       const buffer = await res.arrayBuffer();
       assertXlsxBuffer(buffer);
       const parsed = parseWorkbook(buffer, 'sklad.xlsx', 'default');
-      const compatible = await prepareJournal(parsed);
+      const binding = await prepareRegistries(parsed);
       set({
         ...applied(parsed, links),
-        notice: compatible ? null : {
-          kind: 'error',
-          text: 'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.',
-        },
+        notice: bindingNotice(binding),
       });
     } catch (e) {
       set({
@@ -160,9 +181,12 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
     try {
       const buffer = await file.arrayBuffer();
       const parsed = parseWorkbook(buffer, file.name, 'upload');
-      const compatible = await prepareJournal(parsed);
-      if (!compatible) {
+      const binding = await prepareRegistries(parsed);
+      if (!binding.journal) {
         throw new Error('Эта книга не совпадает с исходной книгой журнала. Старые события сохранены и не применены. Очистите журнал или загрузите соответствующую исходную книгу.');
+      }
+      if (!binding.equipment) {
+        throw new Error('Эта книга не совпадает с исходной книгой реестра оборудования. Карточки сохранены. Подтвердите привязку реестра на вкладке «Оборудование» или очистите реестр, затем повторите импорт.');
       }
       await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
       set({

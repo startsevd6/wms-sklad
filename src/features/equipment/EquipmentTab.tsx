@@ -1,13 +1,45 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { EQUIPMENT_STATES, type EquipmentDevice, type EquipmentDraft, type EquipmentState } from '../../domain/equipment';
-import { useEquipmentStore } from '../../store/equipmentStore';
+import {
+  EQUIPMENT_ACTION_LABEL,
+  EQUIPMENT_STATES,
+  type EquipmentChange,
+  type EquipmentDevice,
+  type EquipmentDraft,
+  type EquipmentState,
+} from '../../domain/equipment';
+import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from '../../store/equipmentStore';
 import { useWarehouseStore } from '../../store/warehouseStore';
+import { checkAddress } from '../../domain/events';
 import './equipment.css';
 
 const EMPTY: EquipmentDraft = {
   name: '', manufacturer: '', model: '', serialNumber: '',
-  state: 'unknown', address: null, catalogId: null, notes: '',
+  state: 'unknown', address: null, catalogId: null, issuedTo: null, notes: '',
 };
+
+const stateLabel = (state: EquipmentState) =>
+  EQUIPMENT_STATES.find((item) => item.value === state)?.label ?? 'Не проверено';
+
+const SOURCE_LABEL: Record<EquipmentChange['source'], string> = {
+  manual: 'вручную',
+  operation: 'операция',
+  import: 'импорт',
+};
+
+/** Короткое описание изменения карточки для списка истории. */
+function changeDetails(change: EquipmentChange): string {
+  const parts: string[] = [];
+  if ((change.fromAddress !== undefined || change.toAddress !== undefined) && change.fromAddress !== change.toAddress) {
+    parts.push(`адрес: ${change.fromAddress || '—'} → ${change.toAddress || '—'}`);
+  }
+  if (change.toState !== undefined && change.fromState !== change.toState) {
+    parts.push(`состояние: ${change.fromState ? stateLabel(change.fromState) : '—'} → ${stateLabel(change.toState)}`);
+  }
+  if (change.toIssuedTo !== undefined && change.fromIssuedTo !== change.toIssuedTo) {
+    parts.push(`передано: ${change.fromIssuedTo || '—'} → ${change.toIssuedTo || '—'}`);
+  }
+  return parts.join(' · ');
+}
 
 export function EquipmentTab() {
   const parsed = useWarehouseStore((s) => s.parsed);
@@ -16,6 +48,10 @@ export function EquipmentTab() {
   const hydrate = useEquipmentStore((s) => s.hydrate);
   const saveDevice = useEquipmentStore((s) => s.saveDevice);
   const deleteDevice = useEquipmentStore((s) => s.deleteDevice);
+  const equipmentBlocked = useEquipmentStore((s) => s.equipmentBlocked);
+  const confirmWorkbookBinding = useEquipmentStore((s) => s.confirmWorkbookBinding);
+  const clearDevices = useEquipmentStore((s) => s.clearDevices);
+  const bindToWorkbook = useEquipmentStore((s) => s.bindToWorkbook);
   const [draft, setDraft] = useState<EquipmentDraft>(EMPTY);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -27,7 +63,7 @@ export function EquipmentTab() {
     const q = query.trim().toLocaleLowerCase();
     if (!q) return devices;
     return devices.filter((device) =>
-      [device.name, device.manufacturer, device.model, device.serialNumber, device.address ?? '', device.notes]
+      [device.name, device.manufacturer, device.model, device.serialNumber, device.address ?? '', device.issuedTo ?? '', device.notes]
         .some((value) => value.toLocaleLowerCase().includes(q))
     );
   }, [devices, query]);
@@ -52,7 +88,7 @@ export function EquipmentTab() {
     setDraft({
       name: device.name, manufacturer: device.manufacturer, model: device.model,
       serialNumber: device.serialNumber, state: device.state, address: device.address,
-      catalogId: device.catalogId, notes: device.notes,
+      catalogId: device.catalogId, issuedTo: device.issuedTo, notes: device.notes,
     });
     setEditingId(device.id);
     setNotice('');
@@ -64,8 +100,24 @@ export function EquipmentTab() {
     setNotice('');
   }
 
-  const stateLabel = (state: EquipmentState) =>
-    EQUIPMENT_STATES.find((item) => item.value === state)?.label ?? 'Не проверено';
+  async function confirmBinding() {
+    if (!parsed || !equipmentBlocked) return;
+    if (window.confirm('Привязать реестр оборудования к текущей книге? Адреса устройств будут ссылаться на её ячейки. Продолжайте только если уверены, что это исходная книга для этих карточек.')) {
+      await confirmWorkbookBinding(parsed.fingerprint);
+      setNotice('Реестр оборудования привязан к текущей книге.');
+    }
+  }
+
+  async function clearRegistry() {
+    if (devices.length === 0) return;
+    if (window.confirm('Удалить все карточки оборудования? История изменений будет потеряна безвозвратно. Сначала скачайте обновлённый xlsx, если реестр ещё нужен.')) {
+      clearDevices();
+      if (parsed) await bindToWorkbook(parsed.fingerprint);
+      setEditingId(null);
+      setDraft(EMPTY);
+      setNotice('Реестр очищен. Текущая книга назначена исходной книгой реестра.');
+    }
+  }
 
   return (
     <div className="equipment">
@@ -77,6 +129,22 @@ export function EquipmentTab() {
         <div className="equipment__count">Устройств: {devices.length}</div>
       </header>
       {!hydrated && <p className="muted">Загрузка реестра…</p>}
+
+      {equipmentBlocked && (
+        <div className="equipment__blocked" role="alert">
+          <span>{EQUIPMENT_BLOCKED_TEXT}</span>
+          <div className="equipment__blocked-actions">
+            {parsed && (
+              <button type="button" className="btn" onClick={() => void confirmBinding()}>
+                Подтвердить привязку реестра
+              </button>
+            )}
+            <button type="button" className="btn" onClick={() => void clearRegistry()} disabled={devices.length === 0}>
+              Очистить реестр
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="equipment__layout">
         <form className="equipment__form" onSubmit={submit}>
@@ -108,6 +176,10 @@ export function EquipmentTab() {
               </select>
             </label>
           </div>
+          <label>
+            <span>Передано (кому)</span>
+            <input value={draft.issuedTo ?? ''} onChange={(e) => update('issuedTo', e.target.value || null)} placeholder="ФИО, участок или бригада — если устройство выдано" />
+          </label>
           <label>
             <span>Связь с номенклатурой</span>
             <select value={draft.catalogId ?? ''} onChange={(e) => update('catalogId', e.target.value || null)}>
@@ -143,10 +215,37 @@ export function EquipmentTab() {
                   </div>
                   <dl>
                     <dt>Серийный номер</dt><dd className="mono">{device.serialNumber || '—'}</dd>
-                    <dt>Ячейка</dt><dd className="mono">{device.address || '—'}</dd>
+                    <dt>Ячейка</dt>
+                    <dd className="mono">
+                      {device.address || '—'}
+                      {device.address && checkAddress(device.address) === null && (
+                        <span className="equipment-card__warn" title="Адрес карточки вне сетки 01–14 / A–M / 1–32 — проверьте привязку реестра к книге."> · вне сетки книги</span>
+                      )}
+                    </dd>
+                    {device.issuedTo && <><dt>Передано</dt><dd>{device.issuedTo}</dd></>}
                     {device.catalogId && <><dt>Номенклатура</dt><dd>{parsed?.catalogById[device.catalogId]?.name ?? 'Связь с номенклатурой не найдена'}</dd></>}
                     {device.notes && <><dt>Примечание</dt><dd>{device.notes}</dd></>}
                   </dl>
+                  {device.history.length > 0 && (
+                    <details className="equipment-card__history">
+                      <summary>История изменений ({device.history.length})</summary>
+                      <ul>
+                        {[...device.history].reverse().map((change) => (
+                          <li key={change.id}>
+                            <div className="equipment-history__head">
+                              <span>{EQUIPMENT_ACTION_LABEL[change.action]}</span>
+                              <span className="equipment-history__meta">
+                                {new Date(change.ts).toLocaleString('ru-RU')} · {SOURCE_LABEL[change.source]}
+                                {change.operator ? ` · ${change.operator}` : ''}
+                              </span>
+                            </div>
+                            {changeDetails(change) && <div>{changeDetails(change)}</div>}
+                            {change.note && <div className="equipment-history__meta">{change.note}</div>}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
                   <div className="equipment-card__actions">
                     <button type="button" className="btn" onClick={() => edit(device)}>Изменить</button>
                     <button type="button" className="btn" onClick={() => {

@@ -1,5 +1,6 @@
 import type { ShelfLetter } from './constants';
 import type { WarehouseEvent } from './events';
+import type { EquipmentDevice } from './equipment';
 
 /** Откуда в Excel взята позиция (для карточки «источник в Excel»). */
 export interface CellSource {
@@ -128,6 +129,9 @@ export interface ParsedWorkbook {
   /** История, уже учтённая в остатках экспортированной книги. */
   embeddedEvents: WarehouseEvent[];
   hasEmbeddedHistory: boolean;
+  /** Реестр оборудования из скрытого листа WMS_EQUIPMENT (формат WMS_EQUIPMENT_V1). */
+  embeddedEquipment: EquipmentDevice[];
+  hasEmbeddedEquipment: boolean;
   /** Отпечаток исходной книги, к которой привязан журнал. */
   fingerprint: string;
   fileName: string;
