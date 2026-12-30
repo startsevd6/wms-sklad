@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
-import { Canvas, type ThreeEvent } from '@react-three/fiber'
+import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html } from '@react-three/drei'
+import { MeshStandardMaterial } from 'three'
 import layoutJson from '../../config/layout.json'
 import { classifyPlacement } from '../../config/physicalLayout'
 import { useWarehouseStore } from '../../store/warehouseStore'
@@ -11,6 +12,7 @@ import { Rack3D } from './Rack3D'
 import { RouteLine } from './RouteLine'
 import { boxToThree, CM, createCellBox, parseAddress, type Box } from './geometry'
 import { buildRoute, type RoutePlan } from './route'
+import { noopRaycast, UNIT_BOX } from './threeResources'
 import { useSpeech } from './useSpeech'
 
 interface LayoutConfig {
@@ -27,6 +29,11 @@ const SLOTS = layout.rackDefaults.slotsPerShelf
 const WALL = 10 // см, толщина стен
 const WALL_H = 30 // см, высота «бортика»
 
+const DEFAULT_SHELVES = layout.rackDefaults.shelves.split('')
+const RACK_SHELVES = new Map(
+  layout.racks.map((r) => [r.id, r.shelves ? r.shelves.split('') : DEFAULT_SHELVES]),
+)
+
 const COLORS = {
     background: '#EEF1F4',
     floor: '#DDE2E8',
@@ -36,7 +43,31 @@ const COLORS = {
     accent: '#E8590C',
 }
 
-export function Warehouse3D() {
+const SCENE_MATERIALS = {
+  floor: new MeshStandardMaterial({ color: COLORS.floor, roughness: 0.9 }),
+  wall: new MeshStandardMaterial({ color: COLORS.wall, roughness: 0.9 }),
+  column: new MeshStandardMaterial({ color: COLORS.column, roughness: 0.9 }),
+  entrance: new MeshStandardMaterial({ color: COLORS.entrance, roughness: 0.9 }),
+}
+
+const FLOOR_BOX: Box = { x: 0, y: 0, z: -1, w: layout.room.length, d: layout.room.width, h: 1 }
+const ENTRANCE_BOX: Box = { x: 83, y: 0, z: 0, w: layout.entrance.width, d: 35, h: 0.5 }
+const COLUMN_BOXES: Array<{ id: string; box: Box }> = layout.columns.map((c) => ({
+  id: c.id,
+  box: { x: c.x, y: c.y, z: 0, w: c.w, d: c.d, h: c.h },
+}))
+const WALL_BOXES: Box[] = [
+  { x: -WALL, y: -WALL, z: 0, w: WALL, d: layout.room.width + WALL * 2, h: WALL_H }, // запад (вход)
+  { x: layout.room.length, y: -WALL, z: 0, w: WALL, d: layout.room.width + WALL * 2, h: WALL_H }, // восток
+  { x: 0, y: -WALL, z: 0, w: layout.room.length, d: WALL, h: WALL_H }, // юг
+  { x: 0, y: layout.room.width, z: 0, w: layout.room.length, d: WALL, h: WALL_H }, // север
+]
+
+export interface Warehouse3DProps {
+  active?: boolean
+}
+
+export function Warehouse3D({ active = true }: Warehouse3DProps) {
   const rigRef = useRef<CameraRigHandle>(null)
   const selectionFrom3D = useRef(false)
 
@@ -104,20 +135,19 @@ export function Warehouse3D() {
   // Стеллаж отсутствует на схеме (10–14) → в 3D ничего не выделяем: сцена остаётся «чистой».
   const selectedRackId = placement && (placement.kind === 'in3d' || placement.kind === 'virtual-level') ? placement.rack : null
 
-  const walls = useMemo<Box[]>(
-    () => [
-      { x: -WALL, y: -WALL, z: 0, w: WALL, d: room.width + WALL * 2, h: WALL_H }, // запад (вход)
-      { x: room.length, y: -WALL, z: 0, w: WALL, d: room.width + WALL * 2, h: WALL_H }, // восток
-      { x: 0, y: -WALL, z: 0, w: room.length, d: WALL, h: WALL_H }, // юг
-      { x: 0, y: room.width, z: 0, w: room.length, d: WALL, h: WALL_H }, // север
-    ],
-    [room.length, room.width],
+  const reducedMotion = useMemo(
+    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    [],
   )
+  const hasRouteAnimation = active && plan !== null && !reducedMotion
 
-  const floorClick = (e: ThreeEvent<MouseEvent>) => {
-    if (e.delta > 4) return
-    handleSelect(null)
-  }
+  const floorClick = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      if (e.delta > 4) return
+      handleSelect(null)
+    },
+    [handleSelect],
+  )
 
   const toggleSpeech = () => {
     if (speaking) stop()
@@ -138,29 +168,31 @@ export function Warehouse3D() {
         background: COLORS.background,
       }}
     >
-      <Canvas dpr={[1, 2]} camera={{ fov: 40, near: 0.1, far: 300, position: [midX, 5, midZ + 7] }}>
+      <Canvas
+        dpr={[1, 1.5]}
+        frameloop={hasRouteAnimation ? 'always' : 'demand'}
+        camera={{ fov: 40, near: 0.1, far: 300, position: [midX, 5, midZ + 7] }}
+      >
         <color attach="background" args={[COLORS.background]} />
         <ambientLight intensity={0.9} />
         <directionalLight position={[10, 20, 10]} intensity={1.1} />
 
+        <SceneInvalidator active={active} selectedAddress={selectedAddress} hitSet={hitSet} plan={plan} />
         <CameraRig ref={rigRef} room={room} />
 
         {/* Пол — клик по пустому месту снимает выбор */}
-        <Box3 box={{ x: 0, y: 0, z: -1, w: room.length, d: room.width, h: 1 }} color={COLORS.floor} onClick={floorClick} />
+        <Box3 box={FLOOR_BOX} material={SCENE_MATERIALS.floor} onClick={floorClick} />
 
-        {walls.map((w, i) => (
-          <Box3 key={i} box={w} color={COLORS.wall} />
+        {WALL_BOXES.map((w, i) => (
+          <Box3 key={i} box={w} material={SCENE_MATERIALS.wall} />
         ))}
 
-        {layout.columns.map((c) => (
-          <Box3 key={c.id} box={{ x: c.x, y: c.y, z: 0, w: c.w, d: c.d, h: c.h }} color={COLORS.column} edges />
+        {COLUMN_BOXES.map((c) => (
+          <Box3 key={c.id} box={c.box} material={SCENE_MATERIALS.column} edges />
         ))}
 
         {/* Вход снизу по центру */}
-        <Box3
-          box={{ x: 83, y: 0, z: 0, w: entrance.width, d: 35, h: 0.5 }}
-          color={COLORS.entrance}
-        />
+        <Box3 box={ENTRANCE_BOX} material={SCENE_MATERIALS.entrance} />
         <Html position={[1.28, 0.5, -0.2]} center zIndexRange={[5, 0]}>
           <div
             style={{
@@ -182,7 +214,7 @@ export function Warehouse3D() {
             rackId={r.id}
             label={r.zone}
             color={r.color}
-            shelves={(r.shelves ?? layout.rackDefaults.shelves).split('')}
+            shelves={RACK_SHELVES.get(r.id) ?? DEFAULT_SHELVES}
             slotsPerShelf={SLOTS}
             cellBox={cellBox}
             selectedAddress={r.id === selectedRackId ? selectedAddress : null}
@@ -290,21 +322,44 @@ function ToolButton({ onClick, children, disabled, active, title }: ToolButtonPr
   )
 }
 
+function SceneInvalidator({
+  active,
+  selectedAddress,
+  hitSet,
+  plan,
+}: {
+  active: boolean
+  selectedAddress: string | null
+  hitSet: ReadonlySet<string>
+  plan: RoutePlan | null
+}) {
+  const invalidate = useThree((s) => s.invalidate)
+  useEffect(() => {
+    if (active) invalidate()
+  }, [active, selectedAddress, hitSet, plan, invalidate])
+  return null
+}
+
 interface Box3Props {
   box: Box
-  color: string
+  material: MeshStandardMaterial
   edges?: boolean
   onClick?: (e: ThreeEvent<MouseEvent>) => void
 }
 
 /** Бокс из складских координат (см). Именно здесь происходит перевод в оси three. */
-function Box3({ box, color, edges, onClick }: Box3Props) {
-  const { position, size } = boxToThree(box)
+const Box3 = memo(function Box3({ box, material, edges, onClick }: Box3Props) {
+  const { position, size } = useMemo(() => boxToThree(box), [box])
   return (
-    <mesh position={position} onClick={onClick} raycast={onClick ? undefined : () => null}>
-      <boxGeometry args={size} />
-      <meshStandardMaterial color={color} roughness={0.9} />
+    <mesh
+      position={position}
+      scale={size}
+      geometry={UNIT_BOX}
+      material={material}
+      onClick={onClick}
+      raycast={onClick ? undefined : noopRaycast}
+    >
       {edges && <Edges color="#495057" />}
     </mesh>
   )
-}
+})

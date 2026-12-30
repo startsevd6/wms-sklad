@@ -1,6 +1,7 @@
-import { memo, useMemo, useState } from 'react'
-import type { ThreeEvent } from '@react-three/fiber'
+import { memo, useEffect, useMemo, useState } from 'react'
+import { useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html, useCursor } from '@react-three/drei'
+import { MeshBasicMaterial, MeshStandardMaterial } from 'three'
 import {
   boxToThree,
   cellAddress,
@@ -10,7 +11,9 @@ import {
   unionBoxes,
   type Box,
   type CellBoxFn,
+  type Vec3,
 } from './geometry'
+import { noopRaycast, UNIT_BOX } from './threeResources'
 
 /**
  * Rack3D — «глупый» (presentational) компонент: ничего не знает про store.
@@ -29,11 +32,32 @@ const COLORS = {
 const POST_SIZE = 4 // см, сечение стойки
 const SLAB_THICKNESS = 2 // см, толщина полки
 
+const POST_MATERIAL = new MeshStandardMaterial({ color: COLORS.post, roughness: 0.7, metalness: 0.3 })
+const SLAB_MATERIAL = new MeshStandardMaterial({ color: COLORS.slab, roughness: 0.8 })
+// Хитбоксы не рисуются в буфер цвета и глубины — без `transparent`, чтобы не попадать в transparent-проход.
+const HITBOX_MATERIAL = new MeshBasicMaterial({ colorWrite: false, depthWrite: false })
+
+const markerMaterials = new Map<string, MeshBasicMaterial>()
+function getMarkerMaterial(color: string, opacity: number): MeshBasicMaterial {
+  const key = `${color}|${opacity}`
+  let mat = markerMaterials.get(key)
+  if (!mat) {
+    mat = new MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+    markerMaterials.set(key, mat)
+  }
+  return mat
+}
+
 interface ShelfGeo {
   shelf: string
   first: Box
   last: Box
   box: Box // вся полка: от ячейки 01 до ячейки N
+}
+
+interface BoxTransform {
+  position: Vec3
+  size: Vec3
 }
 
 export interface Rack3DProps {
@@ -60,9 +84,14 @@ function Rack3DImpl({
   onSelect,
 }: Rack3DProps) {
   const [hover, setHover] = useState<string | null>(null)
+  const invalidate = useThree((s) => s.invalidate)
   useCursor(hover !== null)
 
-  // 1. Геометрия считается один раз на стеллаж (useMemo), а не на каждый кадр/рендер.
+  useEffect(() => {
+    invalidate()
+  }, [hover, invalidate])
+
+  // 1. Геометрия и трансформы статичных частей считаются один раз на стеллаж (useMemo), а не на каждый кадр/рендер.
   const geo = useMemo(() => {
     const list: ShelfGeo[] = []
     for (const shelf of shelves) {
@@ -71,7 +100,49 @@ function Rack3DImpl({
       if (first && last) list.push({ shelf, first, last, box: unionBoxes([first, last]) })
     }
     if (list.length === 0) return null
-    return { shelves: list, outline: unionBoxes(list.map((s) => s.box)) }
+    const outline = unionBoxes(list.map((s) => s.box))
+
+    const corners: Array<[number, number]> = [
+      [outline.x, outline.y],
+      [outline.x + outline.w, outline.y],
+      [outline.x, outline.y + outline.d],
+      [outline.x + outline.w, outline.y + outline.d],
+    ]
+    const posts: BoxTransform[] = corners.map(([cx, cy]) =>
+      boxToThree({
+        x: cx - POST_SIZE / 2,
+        y: cy - POST_SIZE / 2,
+        z: outline.z,
+        w: POST_SIZE,
+        d: POST_SIZE,
+        h: Math.min(200, outline.h),
+      }),
+    )
+
+    const lastShelf = shelves[shelves.length - 1]
+    const slabs: Array<{ shelf: string } & BoxTransform> = list
+      .filter((s) => s.shelf !== lastShelf)
+      .map((s) => ({
+        shelf: s.shelf,
+        ...boxToThree({
+          x: outline.x,
+          y: outline.y,
+          z: s.box.z,
+          w: outline.w,
+          d: outline.d,
+          h: SLAB_THICKNESS,
+        }),
+      }))
+
+    const hitboxes: Array<{ shelfGeo: ShelfGeo } & BoxTransform> = list.map((shelfGeo) => ({
+      shelfGeo,
+      ...boxToThree(shelfGeo.box),
+    }))
+
+    const top = boxToThree({ ...outline, z: outline.z + outline.h, h: 0 }).position
+    const labelPosition: Vec3 = [top[0], top[1] + 0.2, top[2]]
+
+    return { shelves: list, outline, posts, slabs, hitboxes, labelPosition }
   }, [rackId, shelves, slotsPerShelf, cellBox])
 
   // 2. Попадания поиска, относящиеся к этому стеллажу.
@@ -81,7 +152,7 @@ function Rack3DImpl({
   }, [hitSet, rackId])
 
   if (!geo) return null
-  const { outline } = geo
+  const { outline, posts, slabs, hitboxes, labelPosition } = geo
 
   const selected = selectedAddress ? parseAddress(selectedAddress) : null
   const selectedShelf = selected ? geo.shelves.find((s) => s.shelf === selected.shelf) : undefined
@@ -93,79 +164,57 @@ function Rack3DImpl({
   const addressAt = (s: ShelfGeo, e: Pick<ThreeEvent<MouseEvent>, 'point'>): string =>
     cellAddress(rackId, s.shelf, slotFromPoint(s.first, s.last, slotsPerShelf, pointFromThree(e.point)))
 
-  const corners: Array<[number, number]> = [
-    [outline.x, outline.y],
-    [outline.x + outline.w, outline.y],
-    [outline.x, outline.y + outline.d],
-    [outline.x + outline.w, outline.y + outline.d],
-  ]
-
-  const top = boxToThree({ ...outline, z: outline.z + outline.h, h: 0 }).position
   const hoverBox = hover ? cellBox(hover) : null
   const selectedBox = selectedAddress ? cellBox(selectedAddress) : null
 
   return (
     <group name={`rack-${rackId}`}>
       {/* Стойки */}
-      {corners.map(([cx, cy], i) => {
-        const p = boxToThree({
-          x: cx - POST_SIZE / 2,
-          y: cy - POST_SIZE / 2,
-          z: outline.z,
-          w: POST_SIZE,
-          d: POST_SIZE,
-          h: Math.min(200, outline.h),
-        })
-        return (
-          <mesh key={i} position={p.position} raycast={() => null}>
-            <boxGeometry args={p.size} />
-            <meshStandardMaterial color={COLORS.post} roughness={0.7} metalness={0.3} />
-          </mesh>
-        )
-      })}
+      {posts.map((p, i) => (
+        <mesh
+          key={i}
+          position={p.position}
+          scale={p.size}
+          geometry={UNIT_BOX}
+          material={POST_MATERIAL}
+          raycast={noopRaycast}
+        />
+      ))}
 
       {/* Полки-плиты */}
-      {geo.shelves.filter((s) => s.shelf !== shelves[shelves.length - 1]).map((s) => {
-        const p = boxToThree({
-          x: outline.x,
-          y: outline.y,
-          z: s.box.z,
-          w: outline.w,
-          d: outline.d,
-          h: SLAB_THICKNESS,
-        })
-        return (
-          <mesh key={s.shelf} position={p.position} raycast={() => null}>
-            <boxGeometry args={p.size} />
-            <meshStandardMaterial color={COLORS.slab} roughness={0.8} />
-          </mesh>
-        )
-      })}
+      {slabs.map((s) => (
+        <mesh
+          key={s.shelf}
+          position={s.position}
+          scale={s.size}
+          geometry={UNIT_BOX}
+          material={SLAB_MATERIAL}
+          raycast={noopRaycast}
+        />
+      ))}
 
       {/* Невидимые цели для кликов — по одной на полку (13 на стеллаж, а не 416 ячеек) */}
-      {geo.shelves.map((s) => {
-        const p = boxToThree(s.box)
-        return (
-          <mesh
-            key={s.shelf}
-            position={p.position}
-            onPointerMove={(e) => {
-              e.stopPropagation()
-              setHover(addressAt(s, e))
-            }}
-            onPointerOut={() => setHover(null)}
-            onClick={(e) => {
-              // e.delta — сколько пикселей мышь прошла между down и up: отличаем клик от вращения камеры.
-              if (e.delta > 4) return
-              e.stopPropagation()
-              onSelect(addressAt(s, e))
-            }}
-          >
-            <boxGeometry args={p.size} />
-            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-          </mesh>
-        )
-      })}
+      {hitboxes.map((h) => (
+        <mesh
+          key={h.shelfGeo.shelf}
+          position={h.position}
+          scale={h.size}
+          geometry={UNIT_BOX}
+          material={HITBOX_MATERIAL}
+          onPointerMove={(e) => {
+            e.stopPropagation()
+            const next = addressAt(h.shelfGeo, e)
+            setHover((prev) => (prev === next ? prev : next))
+          }}
+          onPointerOut={() => setHover(null)}
+          onClick={(e) => {
+            // e.delta — сколько пикселей мышь прошла между down и up: отличаем клик от вращения камеры.
+            if (e.delta > 4) return
+            e.stopPropagation()
+            onSelect(addressAt(h.shelfGeo, e))
+          }}
+        />
+      ))}
 
       {/* Выбранный стеллаж: рамка + подсветка полки. Если выбранной полки нет физически
           (уровень G–M из учёта), подсвечиваем стеллаж целиком — заметнее, чем тонкая рамка. */}
@@ -189,7 +238,7 @@ function Rack3DImpl({
       {selectedBox && <Marker box={selectedBox} color={COLORS.selected} opacity={0.85} grow={1.2} />}
 
       {/* Подпись над стеллажом */}
-      <Html position={[top[0], top[1] + 0.2, top[2]]} center zIndexRange={[5, 0]}>
+      <Html position={labelPosition} center zIndexRange={[5, 0]}>
         <div
           style={{
             display: 'inline-flex',
@@ -239,7 +288,7 @@ interface MarkerProps {
   grow: number
 }
 
-/** Полупрозрачный бокс с контуром. raycast={() => null} — маркер не перехватывает клики. */
+/** Полупрозрачный бокс с контуром. noopRaycast — маркер не перехватывает клики. */
 function Marker({ box, color, opacity, grow }: MarkerProps) {
   const p = boxToThree({
     x: box.x - grow,
@@ -249,10 +298,15 @@ function Marker({ box, color, opacity, grow }: MarkerProps) {
     d: box.d + grow * 2,
     h: box.h + grow * 2,
   })
+  const material = getMarkerMaterial(color, opacity)
   return (
-    <mesh position={p.position} raycast={() => null}>
-      <boxGeometry args={p.size} />
-      <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
+    <mesh
+      position={p.position}
+      scale={p.size}
+      geometry={UNIT_BOX}
+      material={material}
+      raycast={noopRaycast}
+    >
       <Edges color={color} />
     </mesh>
   )

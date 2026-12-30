@@ -29,3 +29,7 @@ stats.html
 .vercel
 .env*
 /test-results/
+
+# Игнорировать подпапки внутри docs/, оставляя user-guide.docx
+docs/*
+!docs/user-guide.docx

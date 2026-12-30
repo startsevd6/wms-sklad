@@ -120,7 +120,7 @@ export function App() {
                 overflow: 'hidden',
                 border: '1px solid var(--border, #dee2e6)'
               }}>
-                <Warehouse3D/>
+                <Warehouse3D active={tab === 'warehouse'}/>
               </div>
               <RackView/>
             </div>
