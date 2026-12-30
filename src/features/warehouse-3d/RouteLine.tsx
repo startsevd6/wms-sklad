@@ -1,10 +1,14 @@
 import { useMemo, useRef, type ElementRef } from 'react'
 import { useFrame } from '@react-three/fiber'
 import { Line } from '@react-three/drei'
+import { MeshBasicMaterial, SphereGeometry } from 'three'
 import { pointToThree } from './geometry'
 import type { RoutePlan } from './route'
+import { noopRaycast } from './threeResources'
 
 const ROUTE_COLOR = '#E8590C'
+const ENDPOINT_GEO = new SphereGeometry(0.05, 16, 16)
+const ENDPOINT_MAT = new MeshBasicMaterial({ color: ROUTE_COLOR })
 
 /**
  * Пунктирная линия маршрута «дверь → стеллаж → ячейка».
@@ -46,10 +50,7 @@ export function RouteLine({ plan }: { plan: RoutePlan | null }) {
         gapSize={0.15}
       />
       {/* Маркер в центре ячейки; raycast отключён, чтобы не перехватывать клики. */}
-      <mesh position={end} raycast={() => null}>
-        <sphereGeometry args={[0.05, 16, 16]} />
-        <meshBasicMaterial color={ROUTE_COLOR} />
-      </mesh>
+      <mesh position={end} geometry={ENDPOINT_GEO} material={ENDPOINT_MAT} raycast={noopRaycast} />
     </group>
   )
 }
