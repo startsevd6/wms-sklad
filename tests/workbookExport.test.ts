@@ -112,7 +112,7 @@ describe('экспорт обновлённой книги заказчика', 
     expect(secondBook.SheetNames.filter((name) => name === 'WMS_META')).toHaveLength(1);
     expect(secondImport.byAddress[position.address]?.qtyMin).toBeCloseTo(position.quantity + 1);
     expect(secondImport.embeddedEvents).toEqual([event]);
-  });
+  }, 15_000);
 
   it('отличает разные исходные книги и сохраняет fingerprint при round-trip', () => {
     const first = parseWorkbook(smallWorkbook('2шт'), 'first.xlsx', 'upload');

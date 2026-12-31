@@ -49,7 +49,8 @@ page.on('pageerror', (error) => errors.push({ type: 'pageerror', stage, text: er
 
 const DEVICE_NAME = 'E2E маршрутизатор';
 const DEVICE_SN = 'E2E-SN-0001';
-const ITEM_NAME = 'E2E тестовый модуль';
+const ITEM_NAME = 'E2E Router+PoE ёлочный модуль';
+const ITEM_NAME_PATTERN = ITEM_NAME.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 const equipmentCard = () => page.locator('.equipment-card').filter({ hasText: DEVICE_NAME });
 const deviceCheckbox = (scope) => scope.locator('.op-device').filter({ hasText: DEVICE_SN }).locator('input[type=checkbox]');
@@ -64,10 +65,59 @@ async function openOperations() {
   await page.getByText('Журнал операций', { exact: false }).waitFor();
 }
 
+async function assertNoPageOverflow(width, height) {
+  await page.setViewportSize({ width, height });
+  const tabs = ['Склад', 'Оборудование', 'Операции', 'Аналитика и размещение', /^Отчёт качества данных/];
+  for (const name of tabs) {
+    await page.getByRole('button', { name, exact: typeof name === 'string' }).click();
+    const sizes = await page.evaluate(() => ({
+      document: document.documentElement.scrollWidth,
+      body: document.body.scrollWidth,
+      offenders: [...document.querySelectorAll('body *')]
+        .map((element) => {
+          const rect = element.getBoundingClientRect();
+          const style = getComputedStyle(element);
+          return {
+            tag: element.tagName.toLowerCase(),
+            className: typeof element.className === 'string' ? element.className : '',
+            right: Math.round(rect.right),
+            width: Math.round(rect.width),
+            scrollWidth: element.scrollWidth,
+            clientWidth: element.clientWidth,
+            overflowX: style.overflowX,
+          };
+        })
+        .filter((element) => element.right > window.innerWidth + 1)
+        .slice(0, 12),
+    }));
+    if (sizes.document > width || sizes.body > width) {
+      throw new Error(`Горизонтальное переполнение на ${width}×${height} во вкладке ${String(name)}: ${JSON.stringify(sizes)}`);
+    }
+    if (name === 'Операции') {
+      for (const mode of ['Приёмка', 'Перемещение', 'Выдача', 'Списание', 'Инвентаризация']) {
+        await page.getByRole('button', { name: mode, exact: true }).click();
+        const modeSizes = await page.evaluate(() => ({
+          document: document.documentElement.scrollWidth,
+          body: document.body.scrollWidth,
+        }));
+        if (modeSizes.document > width || modeSizes.body > width) {
+          throw new Error(`Горизонтальное переполнение на ${width}×${height} в режиме «${mode}»: ${JSON.stringify(modeSizes)}`);
+        }
+      }
+    }
+  }
+}
+
 async function exportWorkbook(filename) {
   const downloadPromise = page.waitForEvent('download');
-  await page.getByRole('button', { name: /Скачать обновлённый sklad\.xlsx/ }).click();
+  let downloadCount = 0;
+  const countDownload = () => { downloadCount++; };
+  page.on('download', countDownload);
+  await page.getByRole('button', { name: /Скачать обновлённый sklad\.xlsx/ }).dblclick();
   const download = await downloadPromise;
+  await page.waitForTimeout(450);
+  page.off('download', countDownload);
+  if (downloadCount !== 1) throw new Error(`Повторный клик создал ${downloadCount} экспортов вместо одного.`);
   const exportedPath = path.join(outputDir, filename);
   await download.saveAs(exportedPath);
   return { exportedPath, workbook: XLSX.read(await readFile(exportedPath), { type: 'buffer' }) };
@@ -80,9 +130,30 @@ function sheetRows(workbook, name) {
 
 async function reimport(exportedPath, label) {
   await page.locator('input[type=file]').setInputFiles(exportedPath);
+  await page.locator('input[type=file]').setInputFiles(exportedPath);
   await page.getByText(new RegExp(`Загружен «${label}»`)).waitFor();
   const text = await page.locator('.app__source').innerText();
   return Number(/позиций: (\d+)/.exec(text)?.[1]);
+}
+
+async function writeWorkbookCopy(sourcePath, filename, mutate) {
+  const workbook = XLSX.read(await readFile(sourcePath), { type: 'buffer' });
+  mutate(workbook);
+  const outputPath = path.join(outputDir, filename);
+  await writeFile(outputPath, XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }));
+  return outputPath;
+}
+
+async function rejectImportWithoutStateChange(filePath, expectedError, expectedCount) {
+  await page.locator('input[type=file]').setInputFiles(filePath);
+  await page.getByRole('alert').getByText(expectedError).waitFor();
+  const sourceText = await page.locator('.app__source').innerText();
+  const count = Number(/позиций: (\d+)/.exec(sourceText)?.[1]);
+  if (count !== expectedCount) throw new Error('Отклонённая книга частично изменила остатки: ' + sourceText);
+  await openOperations();
+  await page.locator('.op-journal').getByText(ITEM_NAME).first().waitFor();
+  await openEquipmentTab();
+  await equipmentCard().getByText(DEVICE_SN).waitFor();
 }
 
 try {
@@ -97,17 +168,54 @@ try {
   await page.waitForTimeout(1200);
   await page.screenshot({ path: path.join(outputDir, '00-warehouse-initial.png'), fullPage: true });
 
+  stage = 'responsive-page-overflow';
+  await assertNoPageOverflow(390, 844);
+  await assertNoPageOverflow(1440, 900);
+  await page.getByRole('button', { name: 'Склад', exact: true }).click();
+
+  stage = 'rack-grid-keyboard-navigation';
+  const rackGrid = page.getByRole('group', { name: /Фасад стеллажа/ });
+  await rackGrid.focus();
+  await rackGrid.press('ArrowRight');
+  if (await rackGrid.getAttribute('aria-activedescendant') !== 'rack-cell-01-A-02') {
+    throw new Error('ArrowRight не обновил aria-activedescendant сетки стеллажа на ячейку 01-A-02.');
+  }
+  await rackGrid.press('ArrowDown');
+  if (await rackGrid.getAttribute('aria-activedescendant') !== 'rack-cell-01-B-02') {
+    throw new Error('ArrowDown не обновил aria-activedescendant сетки стеллажа на ячейку 01-B-02.');
+  }
+
   stage = 'receive';
   await openOperations();
+  await page.getByText('Операций пока нет.', { exact: true }).waitFor();
   const operator = page.locator('label').filter({ hasText: 'Оператор' }).locator('input');
   await operator.fill('Автотест Playwright');
   await page.getByLabel('Товар (название или штрихкод)').fill(ITEM_NAME);
   await page.getByLabel('Целевая ячейка').fill('14-A-01');
   await page.getByLabel('Количество', { exact: true }).fill('3');
   await page.getByLabel('Накладная №').fill('E2E-0001');
-  await page.getByRole('button', { name: 'Принять на склад' }).click();
-  await page.getByText(new RegExp(`Принято:.*${ITEM_NAME}`)).waitFor();
+  await page.getByRole('button', { name: 'Принять на склад' }).dblclick();
+  await page.getByText(new RegExp(`Принято:.*${ITEM_NAME_PATTERN}`)).waitFor();
   await page.locator('.op-journal').getByText(ITEM_NAME).waitFor();
+  stage = 'journal-filter-empty-state';
+  await page.locator('.op-filters select').selectOption('MOVE');
+  await page.getByText('По заданным условиям операций нет.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Сбросить', exact: true }).click();
+  await page.locator('.op-journal').getByText(ITEM_NAME).waitFor();
+  stage = 'search-fuzzy-and-yo-normalization';
+  const search = page.getByRole('combobox', { name: 'Поиск по складу' });
+  await search.fill('E2E елочный модуль');
+  await page.getByRole('option').getByText(ITEM_NAME).waitFor();
+  await search.fill('E2E елчный модул');
+  await page.getByRole('option').getByText(ITEM_NAME).waitFor();
+  stage = 'search-poe-in-plus-named-position';
+  await search.fill('poe');
+  const poeResult = page.getByRole('option').filter({ hasText: ITEM_NAME });
+  await poeResult.waitFor();
+  if (!(await poeResult.innerText()).includes('+PoE')) {
+    throw new Error('Поиск poe не показал позицию с исходным знаком +: ' + await poeResult.innerText());
+  }
+  await search.fill('');
   await page.screenshot({ path: path.join(outputDir, '01-operation-completed.png'), fullPage: true });
 
   // Первый экспорт: реестр оборудования ещё пуст → лист WMS_EQUIPMENT только с заголовком.
@@ -173,6 +281,14 @@ try {
   stage = 'equipment-issue';
   await openOperations();
   await page.getByRole('button', { name: 'Выдача', exact: true }).click();
+  const issueItem1 = page.getByLabel('Наименование или штрихкод, строка 1');
+  const issueQuantity1 = page.getByLabel('Количество, строка 1');
+  await issueItem1.waitFor();
+  await issueQuantity1.waitFor();
+  await page.getByRole('button', { name: '+ Добавить строку' }).click();
+  await page.getByLabel('Наименование или штрихкод, строка 2').waitFor();
+  await page.getByLabel('Количество, строка 2').waitFor();
+  await page.getByRole('button', { name: 'Убрать строку 2' }).click();
   await page.getByLabel('Получатель / участок').fill('Участок E2E');
   await page.getByPlaceholder('Название или штрихкод').fill(ITEM_NAME);
   await page.locator('.op-line input[inputmode="decimal"]').fill('1');
@@ -245,26 +361,41 @@ try {
   await equipmentCard().getByText('Выдача', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(outputDir, '09-equipment-restored.png'), fullPage: true });
 
-  stage = 'reject-incompatible-workbook';
-  const incompatible = XLSX.read(await readFile(second.exportedPath), { type: 'buffer' });
-  for (const name of ['WMS_META', 'Журнал_операций', 'WMS_EQUIPMENT']) {
-    delete incompatible.Sheets[name];
-    incompatible.SheetNames = incompatible.SheetNames.filter((sheet) => sheet !== name);
+  stage = 'reject-corrupted-wms-meta-atomically';
+  const brokenMetaPath = await writeWorkbookCopy(second.exportedPath, 'sklad-broken-meta.xlsx', (workbook) => {
+    workbook.Sheets.WMS_META.A2 = { t: 's', v: '{broken json' };
+  });
+  await rejectImportWithoutStateChange(brokenMetaPath, /Не удалось прочитать историю WMS_META/, initialCount + 1);
+
+  stage = 'reject-corrupted-wms-equipment-atomically';
+  const brokenEquipmentPath = await writeWorkbookCopy(second.exportedPath, 'sklad-broken-equipment.xlsx', (workbook) => {
+    workbook.Sheets.WMS_EQUIPMENT.A2 = { t: 's', v: '{broken json' };
+  });
+  await rejectImportWithoutStateChange(brokenEquipmentPath, /Не удалось прочитать реестр оборудования WMS_EQUIPMENT/, initialCount + 1);
+
+  stage = 'out-of-grid-equipment-card-locate';
+  const outOfGridPath = await writeWorkbookCopy(second.exportedPath, 'sklad-out-of-grid-equipment.xlsx', (workbook) => {
+    const sheet = workbook.Sheets.WMS_EQUIPMENT;
+    const device = JSON.parse(sheet.A2.v);
+    device.address = '99-Z-99';
+    device.updatedAt += 1;
+    sheet.A2 = { t: 's', v: JSON.stringify(device) };
+  });
+  await page.locator('input[type=file]').setInputFiles(outOfGridPath);
+  await page.locator('.equipment-card').filter({ hasText: DEVICE_NAME }).getByText('вне сетки книги').waitFor();
+  await page.locator('.equipment-card').filter({ hasText: DEVICE_NAME }).getByRole('button', { name: 'Показать на складе' }).click();
+  if (!(await page.getByRole('button', { name: 'Склад', exact: true }).getAttribute('class'))?.includes('is-active')) {
+    throw new Error('Переход «Показать на складе» не открыл вкладку склада для адреса вне сетки.');
   }
-  incompatible.Sheets.Sklad.A1 = { t: 's', v: 'ДРУГАЯ ИСХОДНАЯ КНИГА' };
-  const incompatiblePath = path.join(outputDir, 'sklad-incompatible.xlsx');
-  await writeFile(incompatiblePath, XLSX.write(incompatible, { type: 'buffer', bookType: 'xlsx' }));
-  await page.locator('input[type=file]').setInputFiles(incompatiblePath);
-  await page.getByRole('alert').getByText(/не совпадает с исходной книгой журнала/i).waitFor();
-  await openOperations();
-  await page.getByRole('button', { name: 'Подтвердить привязку журнала' }).waitFor();
-  const afterRejectedText = await page.locator('.app__source').innerText();
-  const afterRejectedCount = Number(/позиций: (\d+)/.exec(afterRejectedText)?.[1]);
-  if (afterRejectedCount !== initialCount + 1) throw new Error('Несовместимая книга была загружена: ' + afterRejectedText);
-  await page.screenshot({ path: path.join(outputDir, '03-incompatible-book-blocked.png'), fullPage: true });
+  await page.locator('canvas').first().waitFor({ state: 'visible', timeout: 20000 });
 
   stage = 'reload-persistence';
+  const hasWebLocks = await page.evaluate(() => typeof navigator.locks?.request === 'function');
+  if (!hasWebLocks) throw new Error('Web Locks API недоступен: проверка межвкладочной записи IndexedDB не запустилась.');
   await page.reload({ waitUntil: 'networkidle' });
+  await openOperations();
+  await page.locator('.op-journal').getByText(ITEM_NAME).first().waitFor();
+  await page.locator('.op-journal').getByText('Автотест Playwright').first().waitFor();
   await openEquipmentTab();
   await equipmentCard().getByText(DEVICE_SN).waitFor();
   await equipmentCard().getByText('Списано', { exact: true }).waitFor();
@@ -291,6 +422,60 @@ try {
   }
   await page.screenshot({ path: path.join(outputDir, '04-warehouse-3d.png'), fullPage: true });
 
+  stage = 'reject-incompatible-workbook';
+  const incompatible = XLSX.read(await readFile(second.exportedPath), { type: 'buffer' });
+  for (const name of ['WMS_META', 'Журнал_операций', 'WMS_EQUIPMENT']) {
+    delete incompatible.Sheets[name];
+    incompatible.SheetNames = incompatible.SheetNames.filter((sheet) => sheet !== name);
+  }
+  incompatible.Sheets.Sklad.A1 = { t: 's', v: 'ДРУГАЯ ИСХОДНАЯ КНИГА' };
+  const incompatiblePath = path.join(outputDir, 'sklad-incompatible.xlsx');
+  await writeFile(incompatiblePath, XLSX.write(incompatible, { type: 'buffer', bookType: 'xlsx' }));
+  await page.locator('input[type=file]').setInputFiles(incompatiblePath);
+  await page.getByRole('alert').getByText(/не совпадает с исходной книгой журнала/i).waitFor();
+  await page.getByRole('alert').getByRole('button', { name: 'Закрыть' }).click();
+  await openOperations();
+  await page.getByRole('button', { name: 'Подтвердить привязку журнала' }).waitFor();
+  stage = 'confirm-journal-binding-independently';
+  await page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Подтвердить привязку журнала' }).click();
+  await page.getByRole('status').getByText('Журнал привязан к текущей книге.').waitFor();
+  await openEquipmentTab();
+  await page.getByRole('alert').getByText(/Реестр оборудования привязан к другой исходной книге/).waitFor();
+  stage = 'confirm-equipment-binding-independently';
+  await page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Подтвердить привязку реестра' }).click();
+  await page.getByRole('status').getByText(/Реестр оборудования привязан к текущей книге/).waitFor();
+  await page.getByRole('alert').getByText(/Реестр оборудования привязан к другой исходной книге/).waitFor({ state: 'detached' });
+  await openOperations();
+  await page.getByRole('button', { name: 'Подтвердить привязку журнала' }).waitFor({ state: 'detached' });
+  const afterRejectedText = await page.locator('.app__source').innerText();
+  const afterRejectedCount = Number(/позиций: (\d+)/.exec(afterRejectedText)?.[1]);
+  if (afterRejectedCount !== initialCount + 1) throw new Error('Несовместимая книга была загружена: ' + afterRejectedText);
+  await page.screenshot({ path: path.join(outputDir, '03-incompatible-book-blocked.png'), fullPage: true });
+
+  stage = 'webgl-unavailable-fallback';
+  const fallbackPage = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const fallbackPageErrors = [];
+  fallbackPage.on('pageerror', (error) => fallbackPageErrors.push(error.message));
+  await fallbackPage.addInitScript(() => {
+    const nativeGetContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, ...args) {
+      if (typeof type === 'string' && type.toLowerCase().includes('webgl')) return null;
+      return nativeGetContext.call(this, type, ...args);
+    };
+  });
+  await fallbackPage.goto(baseURL, { waitUntil: 'networkidle' });
+  await fallbackPage.getByRole('heading', { name: /WMS.*Адресный склад/ }).waitFor();
+  await fallbackPage.getByRole('status').getByText(/3D-схема недоступна/).waitFor({ timeout: 20000 });
+  await fallbackPage.screenshot({ path: path.join(outputDir, '10-webgl-unavailable-fallback.png'), fullPage: true });
+  await fallbackPage.getByRole('button', { name: 'Операции' }).click();
+  await fallbackPage.getByText('Журнал операций', { exact: false }).waitFor();
+  if (fallbackPageErrors.length) {
+    throw new Error('WebGL fallback оставил ошибки страницы: ' + JSON.stringify(fallbackPageErrors));
+  }
+  await fallbackPage.close();
+
   if (errors.length) throw new Error('Browser errors detected:\n' + JSON.stringify(errors, null, 2));
 
   console.log(JSON.stringify({
@@ -305,6 +490,7 @@ try {
     equipmentHistoryRows: finalDevice.history.length,
     deviceFinalState: finalDevice.state,
     canvas: canvasInfo,
+    webglFallback: 'PASS',
     browserErrors: errors,
     screenshots: [
       'test-results/00-warehouse-initial.png',
@@ -317,6 +503,7 @@ try {
       'test-results/09-equipment-restored.png',
       'test-results/03-incompatible-book-blocked.png',
       'test-results/04-warehouse-3d.png',
+      'test-results/10-webgl-unavailable-fallback.png',
     ],
   }, null, 2));
 } catch (error) {
