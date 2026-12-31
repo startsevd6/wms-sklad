@@ -30,3 +30,5 @@ export const SHEET = {
 /** Порог автосвязки с номенклатурой / порог «предложения» для ручного подтверждения. */
 export const MATCH_AUTO_THRESHOLD = 0.85;
 export const MATCH_SUGGEST_THRESHOLD = 0.5;
+/** Минимальный отрыв от второго кандидата для автоматической связки. */
+export const MATCH_AUTO_GAP = 0.1;

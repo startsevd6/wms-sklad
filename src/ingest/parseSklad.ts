@@ -2,6 +2,7 @@ import { DEFAULT_LIMITS, compareAddresses, formatAddress, normalizeShelf } from 
 import { SHELF_LETTERS, type AddressLimits, type Issue, type IssueCode, type IssueSeverity, type Quantity, type StockEntry } from '../domain/model';
 import { makeIssue } from './issues';
 import type { CellValue, SheetGrid } from './readWorkbook';
+import { collapseWhitespace } from '../shared/lib/normalize';
 
 /**
  * Структура листа «Sklad» (проверено по файлу Sklad_RTK54.00.004):
@@ -42,7 +43,7 @@ export interface ParseSkladResult {
 
 const text = (value: CellValue): string | null => {
   if (value === null) return null;
-  const s = String(value).replace(/\s+/g, ' ').trim();
+  const s = collapseWhitespace(String(value));
   return s === '' ? null : s;
 };
 

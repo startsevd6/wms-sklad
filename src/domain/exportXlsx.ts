@@ -68,15 +68,26 @@ function getStockCellMap(buffer: ArrayBuffer): Map<string, { nameCell: string; q
   if (!sheet) throw new Error('В исходной книге нет листа «Sklad».');
   const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, defval: null, blankrows: true });
   const range = XLSX.utils.decode_range(sheet['!ref'] ?? 'A1');
-  const headerIdx = rows.findIndex((row) => row.some((value) => value === 'Наименование'));
+  const text = (value: unknown) => typeof value === 'string' ? value.trim() : null;
+  const headerIdx = rows.findIndex((row) => row.some((value) => text(value) === 'Наименование'));
   if (headerIdx < 1) throw new Error('Не найдена строка заголовков листа «Sklad».');
   const header = rows[headerIdx] ?? [];
   const rackRow = rows[headerIdx - 1] ?? [];
   const blocks: { rack: number; nameCol: number; qtyCol: number; slotCol: number }[] = [];
-  header.forEach((value, col) => {
-    if (value !== 'Наименование') return;
-    const rack = Number(rackRow[col - 2]);
-    if (Number.isInteger(rack) && rack > 0) blocks.push({ rack, nameCol: col, qtyCol: col + 1, slotCol: col - 1 });
+  const nameCols = header.flatMap((value, col) => text(value) === 'Наименование' ? [col] : []);
+  nameCols.forEach((nameCol, index) => {
+    const left = index === 0 ? 0 : nameCols[index - 1]! + 1;
+    const right = nameCols[index + 1] ?? header.length;
+    const columnFor = (label: string, fallback: number) => {
+      const candidates = header.flatMap((value, col) => col >= left && col < right && text(value) === label ? [col] : []);
+      return candidates.sort((a, b) => Math.abs(a - nameCol) - Math.abs(b - nameCol))[0] ?? fallback;
+    };
+    const boxCol = columnFor('Коробка', nameCol - 2);
+    const slotCol = columnFor('№', nameCol - 1);
+    const qtyCol = columnFor('Кол', nameCol + 1);
+    const rack = [rackRow[boxCol], ...rackRow.slice(left, right)].map(Number)
+      .find((value) => Number.isInteger(value) && value > 0);
+    if (rack !== undefined) blocks.push({ rack, nameCol, qtyCol, slotCol });
   });
   const result = new Map<string, { nameCell: string; qtyCell: string }>();
   let shelf = '';
@@ -254,23 +265,4 @@ export function buildUpdatedWorkbook(
 
   const output = zipSync(files, { level: 6 });
   return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
-}
-
-export function downloadWorkbook(
-  sourceBuffer: ArrayBuffer,
-  sourcePositions: readonly Position[],
-  positions: readonly DerivedPosition[],
-  events: readonly WarehouseEvent[],
-  filename = 'sklad-obnovlennyy.xlsx',
-  fingerprint = '',
-  devices?: readonly EquipmentDevice[],
-): void {
-  const output = buildUpdatedWorkbook(sourceBuffer, sourcePositions, positions, events, fingerprint, devices);
-  const blob = new Blob([output], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }

@@ -1,6 +1,7 @@
 import type { CatalogItem, CatalogSection, Issue } from '../domain/model';
 import { makeIssue } from './issues';
 import type { CellValue, SheetGrid } from './readWorkbook';
+import { collapseWhitespace } from '../shared/lib/normalize';
 
 /**
  * Структура листа «Номенклатура» (по файлу):
@@ -33,7 +34,7 @@ export interface ParseCatalogResult {
 
 const text = (value: CellValue): string | null => {
   if (value === null) return null;
-  const s = String(value).replace(/\s+/g, ' ').trim();
+  const s = collapseWhitespace(String(value));
   return s === '' ? null : s;
 };
 

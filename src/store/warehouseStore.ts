@@ -2,11 +2,12 @@ import { create } from 'zustand';
 import { parseCanonicalAddress as parseAddress } from '../domain/address';
 import type { DerivedPosition } from '../domain/events';
 import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
-import { assertXlsxBuffer, parseWorkbook } from '../features/import/parseWorkbook';
-import type { PositionIndex } from '../features/search/searchIndex';
+import { assertXlsxBuffer, parseWorkbook } from '../ingest/parseWorkbook';
+import type { PositionIndex } from '../shared/lib/searchIndex';
 import { deriveFrom } from './derive';
 import { useOperationsStore } from './operationsStore';
 import { useEquipmentStore } from './equipmentStore';
+import { userErrorMessage } from '../shared/lib/format';
 import { loadLinks, loadWorkbook, saveLinks, saveWorkbook, type LinkMap } from './persistence';
 
 export type Tab = 'warehouse' | 'equipment' | 'operations' | 'analytics' | 'report';
@@ -59,7 +60,7 @@ interface WarehouseState {
 }
 
 const JOURNAL_MISMATCH_TEXT =
-  'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку после проверки или очистите журнал.';
+  'Журнал операций не привязан к этой книге или относится к другой исходной книге. События сохранены, но не применяются. Загрузите исходную книгу журнала, подтвердите привязку на вкладке «Операции» после проверки или очистите журнал.';
 const EQUIPMENT_MISMATCH_TEXT =
   'Реестр оборудования относится к другой исходной книге. Карточки сохранены, но операции с устройствами заблокированы. Загрузите исходную книгу реестра, подтвердите привязку на вкладке «Оборудование» или очистите реестр.';
 
@@ -95,7 +96,17 @@ function bindingNotice(binding: RegistryBinding): Notice | null {
 }
 
 function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : 'Неизвестная ошибка';
+  return userErrorMessage(e);
+}
+
+/** Выбор интерфейса после применения книги: старый адрес и его 3D-маршрут больше не актуальны. */
+export function workbookUiState(parsed: { positions: readonly { rack: number }[] }) {
+  return {
+    selectedRack: parsed.positions[0]?.rack ?? 1,
+    selectedAddress: null,
+    query: '',
+    reportFocus: null,
+  }
 }
 
 /** Состояние после успешного разбора книги: данные + производное + сброс UI-выбора. */
@@ -105,10 +116,7 @@ function applied(parsed: ParsedWorkbook, links: LinkMap) {
     parsed,
     links,
     status: 'ready' as const,
-    selectedRack: parsed.positions[0]?.rack ?? 1,
-    selectedAddress: null,
-    query: '',
-    reportFocus: null,
+    ...workbookUiState(parsed),
   };
 }
 
@@ -177,16 +185,17 @@ export const useWarehouseStore = create<WarehouseState>()((set, get) => ({
   },
 
   importFile: async (file) => {
+    if (get().importing) return;
     set({ importing: true, notice: null });
     try {
       const buffer = await file.arrayBuffer();
       const parsed = parseWorkbook(buffer, file.name, 'upload');
       const binding = await prepareRegistries(parsed);
       if (!binding.journal) {
-        throw new Error('Эта книга не совпадает с исходной книгой журнала. Старые события сохранены и не применены. Очистите журнал или загрузите соответствующую исходную книгу.');
+        throw new Error('Эта книга не совпадает с исходной книгой журнала. Старые события сохранены и не применены. Чтобы загрузить новую книгу, очистите журнал. Чтобы продолжить с текущей книгой, подтвердите привязку журнала на вкладке «Операции».');
       }
       if (!binding.equipment) {
-        throw new Error('Эта книга не совпадает с исходной книгой реестра оборудования. Карточки сохранены. Подтвердите привязку реестра на вкладке «Оборудование» или очистите реестр, затем повторите импорт.');
+        throw new Error('Эта книга не совпадает с исходной книгой реестра оборудования. Карточки сохранены. Чтобы загрузить новую книгу, очистите реестр. Чтобы продолжить с текущей книгой, подтвердите привязку реестра на вкладке «Оборудование».');
       }
       await saveWorkbook({ fileName: file.name, buffer, savedAt: Date.now() });
       set({
