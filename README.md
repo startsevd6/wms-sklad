@@ -4,7 +4,7 @@
 
 **Демо:** https://startsevd6.github.io/wms-sklad/
 
-**Vercel demo:** https://wms-sklad.vercel.app/
+**Демо (Vercel):** https://wms-sklad.vercel.app/
 
 **Руководство пользователя:** [DOCX](docs/user-guide.docx)
 
@@ -66,7 +66,7 @@ npm ci
 npm run dev
 ```
 
-Checks (215 Vitest unit tests):
+Проверки (215 unit-тестов на Vitest):
 
 ```bash
 npm run lint && npm test && npm run build
@@ -82,7 +82,7 @@ npm run test:e2e
 
 E2E-тест автоматически запускает локальный production preview и проходит полный сценарий: приёмка → экспорт и повторная загрузка книги → регистрация устройства и проверка уникальности серийного номера → перемещение с предвыбором устройства → частичная выдача с ручным выбором серийного номера (состояние «Выдано / в эксплуатации») → отмена операции с возвратом карточки → списание → финальный экспорт → реимпорт с восстановлением карточки и истории → отклонение несовместимой книги по fingerprint → перезагрузка страницы с сохранением реестра → 3D-сцена. Скриншоты и тестовый XLSX сохраняются в `test-results/`.
 
-Локальная разработка использует корневой URL. Production builds use `/wms-sklad/` on GitHub Pages and `/` on Vercel; Vercel sets the `VERCEL` environment variable during builds.
+Локальная разработка использует корневой URL. Production-сборки используют `/wms-sklad/` на GitHub Pages и `/` на Vercel; Vercel задаёт переменную окружения `VERCEL` во время сборки.
 
 ## Публикация на GitHub Pages
 
