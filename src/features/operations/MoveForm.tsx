@@ -1,12 +1,12 @@
 import { useMemo, useState } from 'react';
 import { buildIndex, suggestSlot } from '../../domain/analytics';
 import { placeableShelvesOf } from '../../config/physicalLayout';
-import { checkAddress, describeEvent, EPS, parseQty } from '../../domain/events';
+import { checkAddress, describeEvent, parseQty } from '../../domain/events';
 import { submitEvent } from '../../store/effective';
 import { useEquipmentStore } from '../../store/equipmentStore';
 import { CellInput } from './CellInput';
 import { DevicePicker } from './DevicePicker';
-import { autoDeviceIds, cellDevices } from './devicePick';
+import { autoDeviceSelection, cellDevices } from './devicePick';
 import type { FormProps } from './types';
 
 export function MoveForm({ snapshot, operator, notify }: FormProps) {
@@ -43,10 +43,11 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
   const candidates = item ? cellDevices(devices, fromAddr) : [];
   const nomenclatureId = item?.nomenclatureId ?? null;
   const qtyNum = parseQty(qty);
-  const full = itemQty !== undefined && itemQty > EPS && qtyNum >= itemQty - EPS;
-  const pickStateKey = `${editKey}:${full}`;
-  const autoIds = full ? autoDeviceIds(candidates, nomenclatureId) : [];
-  const selectedIds = devicePick?.key === pickStateKey ? devicePick.ids : autoIds;
+  const auto = item
+    ? autoDeviceSelection(candidates, nomenclatureId, 'MOVE', item.quantity, qtyNum)
+    : { full: false, ids: [] };
+  const pickStateKey = `${editKey}:${auto.full}`;
+  const selectedIds = devicePick?.key === pickStateKey ? devicePick.ids : auto.ids;
   const toggleDevice = (id: string) => {
     setDevicePick({
       key: pickStateKey,

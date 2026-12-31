@@ -28,6 +28,35 @@ export const parseQty = (s: string): number => {
   return t === '' ? NaN : Number(t);
 };
 
+export type FullOperation = 'MOVE' | 'WRITE_OFF';
+
+export interface FullOperationClassification {
+  readonly full: boolean;
+  /** Позиция с неизвестным количеством из Excel (0) переносится целиком. */
+  readonly wholeUnit: boolean;
+}
+
+/**
+ * Единое правило «операция забирает позицию целиком».
+ * Для WRITE_OFF количество передаётся по модулю; списание неизвестного остатка полным не считается.
+ */
+export function classifyFullOperation(
+  operation: FullOperation,
+  positionQuantity: number,
+  quantity: number,
+): FullOperationClassification {
+  if (!Number.isFinite(positionQuantity) || !Number.isFinite(quantity) || quantity < 0) {
+    return { full: false, wholeUnit: false };
+  }
+  if (operation === 'MOVE' && positionQuantity <= EPS && quantity <= EPS) {
+    return { full: true, wholeUnit: true };
+  }
+  return {
+    full: positionQuantity > EPS && quantity >= positionQuantity - EPS,
+    wholeUnit: false,
+  };
+}
+
 // ───────────────────────── Типы событий ─────────────────────────
 
 export interface ItemRef {
@@ -268,14 +297,13 @@ function step(list: DerivedPosition[], e: WarehouseEvent): string | null {
       if (!Number.isFinite(e.quantity) || e.quantity < 0) return 'Некорректное количество';
 
       // Если в Excel количество не распознано (0), позицию можно переместить только целиком с количеством 0.
-      const wholeUnit = src.quantity <= EPS && e.quantity <= EPS;
+      const { full, wholeUnit } = classifyFullOperation('MOVE', src.quantity, e.quantity);
       if (!wholeUnit && e.quantity <= EPS) return 'Количество должно быть больше нуля';
       if (e.quantity > src.quantity + EPS) return `В ${from} только ${src.quantity}`;
 
       const err = placementError(list, to, e.itemKey);
       if (err) return err;
 
-      const full = wholeUnit || e.quantity >= src.quantity - EPS;
       const target = findItem(list, to, e.itemKey);
       if (full && !target) {
         relocate(src, to, e.id); // позиция едет целиком: сохраняем id и исходную строку Excel

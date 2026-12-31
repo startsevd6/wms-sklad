@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { checkAddress, describeEvent, EPS, parseQty, REASON_LABEL, type AdjustReason } from '../../domain/events';
+import { checkAddress, describeEvent, parseQty, REASON_LABEL, type AdjustReason } from '../../domain/events';
 import { submitEvent } from '../../store/effective';
 import { useEquipmentStore } from '../../store/equipmentStore';
 import { CellInput } from './CellInput';
 import { DevicePicker } from './DevicePicker';
-import { autoDeviceIds, cellDevices } from './devicePick';
+import { autoDeviceSelection, cellDevices } from './devicePick';
 import { describeCell } from './cellInfo';
 import type { FormProps } from './types';
 
@@ -31,11 +31,11 @@ export function AdjustForm({ snapshot, operator, notify }: FormProps) {
   const candidates = item && reason === 'WRITE_OFF' ? cellDevices(devices, addr) : [];
   const nomenclatureId = item?.nomenclatureId ?? null;
   const value = parseQty(qty);
-  const full = reason === 'WRITE_OFF' && item !== undefined && item.quantity > EPS &&
-    Number.isFinite(value) && Math.abs(value) >= item.quantity - EPS;
-  const pickStateKey = `${item?.id}:${reason}:${full}`;
-  const autoIds = full ? autoDeviceIds(candidates, nomenclatureId) : [];
-  const selectedIds = devicePick?.key === pickStateKey ? devicePick.ids : autoIds;
+  const auto = item && reason === 'WRITE_OFF'
+    ? autoDeviceSelection(candidates, nomenclatureId, 'WRITE_OFF', item.quantity, Math.abs(value))
+    : { full: false, ids: [] };
+  const pickStateKey = `${item?.id}:${reason}:${auto.full}`;
+  const selectedIds = devicePick?.key === pickStateKey ? devicePick.ids : auto.ids;
   const toggleDevice = (id: string) => {
     setDevicePick({
       key: pickStateKey,
