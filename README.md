@@ -4,6 +4,8 @@
 
 **Демо:** https://startsevd6.github.io/wms-sklad/
 
+**Vercel demo:** https://wms-sklad.vercel.app/
+
 **Руководство пользователя:** [DOCX](docs/user-guide.docx)
 
 Стек: React 19, TypeScript, Vite, React Three Fiber / Three.js, Zustand, IndexedDB (`idb-keyval`), SheetJS `xlsx` + `fflate`, MiniSearch, Vitest, Playwright.
@@ -64,7 +66,7 @@ npm ci
 npm run dev
 ```
 
-Проверки (131 unit-тест на Vitest):
+Checks (215 Vitest unit tests):
 
 ```bash
 npm run lint && npm test && npm run build
@@ -80,7 +82,7 @@ npm run test:e2e
 
 E2E-тест автоматически запускает локальный production preview и проходит полный сценарий: приёмка → экспорт и повторная загрузка книги → регистрация устройства и проверка уникальности серийного номера → перемещение с предвыбором устройства → частичная выдача с ручным выбором серийного номера (состояние «Выдано / в эксплуатации») → отмена операции с возвратом карточки → списание → финальный экспорт → реимпорт с восстановлением карточки и истории → отклонение несовместимой книги по fingerprint → перезагрузка страницы с сохранением реестра → 3D-сцена. Скриншоты и тестовый XLSX сохраняются в `test-results/`.
 
-Локальная разработка использует корневой URL. Production-сборка настроена для репозитория GitHub Pages `/wms-sklad/`.
+Локальная разработка использует корневой URL. Production builds use `/wms-sklad/` on GitHub Pages and `/` on Vercel; Vercel sets the `VERCEL` environment variable during builds.
 
 ## Публикация на GitHub Pages
 
