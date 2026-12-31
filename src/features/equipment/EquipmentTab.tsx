@@ -6,11 +6,14 @@ import {
   type EquipmentDevice,
   type EquipmentDraft,
   type EquipmentState,
+  findSerialLookalike,
 } from '../../domain/equipment';
 import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from '../../store/equipmentStore';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { checkAddress } from '../../domain/events';
+import { useOperationsStore } from '../../store/operationsStore';
 import './equipment.css';
+import { formatDateTime } from '../../shared/lib/format';
 
 const EMPTY: EquipmentDraft = {
   name: '', manufacturer: '', model: '', serialNumber: '',
@@ -52,6 +55,7 @@ export function EquipmentTab() {
   const confirmWorkbookBinding = useEquipmentStore((s) => s.confirmWorkbookBinding);
   const clearDevices = useEquipmentStore((s) => s.clearDevices);
   const bindToWorkbook = useEquipmentStore((s) => s.bindToWorkbook);
+  const operator = useOperationsStore((s) => s.operator);
   const [draft, setDraft] = useState<EquipmentDraft>(EMPTY);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -74,7 +78,7 @@ export function EquipmentTab() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    const error = saveDevice(draft, editingId ?? undefined);
+    const error = saveDevice(draft, editingId ?? undefined, operator);
     if (error) {
       setNotice(error);
       return;
@@ -160,6 +164,11 @@ export function EquipmentTab() {
           <label>
             <span>Серийный номер</span>
             <input value={draft.serialNumber} onChange={(e) => update('serialNumber', e.target.value)} placeholder="S/N" />
+            {findSerialLookalike(draft.serialNumber, devices, editingId ?? undefined) && (
+              <span className="equipment-card__warn" role="status">
+                Проверьте серийный номер: в другой карточке есть визуально похожий номер с кириллическими/латинскими буквами.
+              </span>
+            )}
           </label>
           <div className="equipment__row">
             <label>
@@ -235,7 +244,7 @@ export function EquipmentTab() {
                             <div className="equipment-history__head">
                               <span>{EQUIPMENT_ACTION_LABEL[change.action]}</span>
                               <span className="equipment-history__meta">
-                                {new Date(change.ts).toLocaleString('ru-RU')} · {SOURCE_LABEL[change.source]}
+                                {formatDateTime(change.ts)} · {SOURCE_LABEL[change.source]}
                                 {change.operator ? ` · ${change.operator}` : ''}
                               </span>
                             </div>

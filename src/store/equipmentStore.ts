@@ -9,6 +9,7 @@ import {
   validateEquipment,
 } from '../domain/equipment';
 import type { WarehouseEvent } from '../domain/events';
+import { hasCrossTabLocks, updateStored } from './idbUpdate';
 
 const KEY_EQUIPMENT = 'wms:equipment:v1';
 const KEY_BASE_FINGERPRINT = 'wms:equipment-base-fingerprint:v1';
@@ -22,8 +23,32 @@ async function persist(key: string, value: unknown): Promise<void> {
   }
 }
 
+async function persistDevices(
+  devices: EquipmentDevice[],
+  options: { replace?: boolean; removeIds?: string[] } = {},
+): Promise<void> {
+  if (!hasCrossTabLocks()) {
+    await persist(KEY_EQUIPMENT, devices);
+    return;
+  }
+  try {
+    await updateStored<unknown>(KEY_EQUIPMENT, (stored) => {
+      if (options.replace) return devices;
+      const merged = new Map(migrateStoredDevices(stored).map((device) => [device.id, device]));
+      for (const id of options.removeIds ?? []) merged.delete(id);
+      for (const device of devices) {
+        const current = merged.get(device.id);
+        if (!current || device.updatedAt >= current.updatedAt) merged.set(device.id, device);
+      }
+      return [...merged.values()];
+    });
+  } catch (error) {
+    console.error('IndexedDB: не удалось сохранить реестр оборудования', error);
+  }
+}
+
 export const EQUIPMENT_BLOCKED_TEXT =
-  'Реестр оборудования привязан к другой исходной книге. Загрузите исходную книгу реестра, подтвердите привязку после проверки или очистите реестр.';
+  'Реестр оборудования привязан к другой исходной книге. Загрузите исходную книгу реестра, подтвердите привязку на вкладке «Оборудование» после проверки или очистите реестр.';
 
 interface EquipmentStateStore {
   devices: EquipmentDevice[];
@@ -32,7 +57,7 @@ interface EquipmentStateStore {
   baseFingerprint: string | null;
   equipmentBlocked: boolean;
   hydrate: () => Promise<void>;
-  saveDevice: (draft: EquipmentDraft, id?: string) => string | null;
+  saveDevice: (draft: EquipmentDraft, id?: string, operator?: string) => string | null;
   deleteDevice: (id: string) => void;
   /** Синхронизация карточек со складской операцией (MOVE/ISSUE/ADJUST WRITE_OFF c deviceIds). */
   applyOperation: (event: WarehouseEvent) => void;
@@ -72,7 +97,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
           const pending = s.devices.filter((device) => !savedIds.has(device.id));
           return {
             devices: [...saved, ...pending],
-            baseFingerprint: s.baseFingerprint ?? baseFingerprint ?? null,
+            baseFingerprint: s.baseFingerprint ?? (typeof baseFingerprint === 'string' ? baseFingerprint : null),
             hydrated: true,
           };
         });
@@ -87,7 +112,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     await hydration;
   },
 
-  saveDevice: (draft, id) => {
+  saveDevice: (draft, id, operator = '') => {
     if (get().equipmentBlocked) return EQUIPMENT_BLOCKED_TEXT;
     const devices = get().devices;
     const error = validateEquipment(draft, devices, id);
@@ -109,13 +134,13 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
       id: previous?.id ?? globalThis.crypto.randomUUID(),
       createdAt: previous?.createdAt ?? now,
       updatedAt: now,
-      history: [...(previous?.history ?? []), ...manualHistoryEntries(previous ?? null, trimmed, now)],
+      history: [...(previous?.history ?? []), ...manualHistoryEntries(previous ?? null, trimmed, now, operator)],
     };
     const next = previous
       ? devices.map((item) => item.id === id ? device : item)
       : [device, ...devices];
     set({ devices: next });
-    void persist(KEY_EQUIPMENT, next);
+    void persistDevices(next);
     return null;
   },
 
@@ -123,7 +148,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     if (get().equipmentBlocked) return;
     const next = get().devices.filter((device) => device.id !== id);
     set({ devices: next });
-    void persist(KEY_EQUIPMENT, next);
+    void persistDevices(next, { removeIds: [id] });
   },
 
   applyOperation: (event) => {
@@ -132,7 +157,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     const next = applyOperationToDevices(devices, event);
     if (next === devices) return;
     set({ devices: next });
-    void persist(KEY_EQUIPMENT, next);
+    void persistDevices(next);
   },
 
   revertOperation: (eventId) => {
@@ -140,7 +165,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     const next = revertOperationOnDevices(devices, eventId);
     if (next === devices) return;
     set({ devices: next });
-    void persist(KEY_EQUIPMENT, next);
+    void persistDevices(next);
   },
 
   bindToWorkbook: async (fingerprint, embedded, embeddedFingerprint) => {
@@ -158,8 +183,20 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
       return true;
     }
     if (devices.length === 0) {
+      let accepted = false;
+      try {
+        const stored = await updateStored<unknown>(KEY_BASE_FINGERPRINT, (current) =>
+          typeof current === 'string' && current !== fingerprint && current !== baseFingerprint ? current : fingerprint);
+        accepted = stored === fingerprint;
+      } catch (error) {
+        console.error('IndexedDB: не удалось проверить привязку реестра оборудования', error);
+        accepted = true;
+      }
+      if (!accepted) {
+        set({ equipmentBlocked: true });
+        return false;
+      }
       set({ baseFingerprint: fingerprint, equipmentBlocked: false });
-      await persist(KEY_BASE_FINGERPRINT, fingerprint);
       return true;
     }
     if (baseFingerprint === fingerprint) {
@@ -179,7 +216,7 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     }
     const next = [...byId.values()];
     set({ devices: next, baseFingerprint: fingerprint, equipmentBlocked: false, hydrated: true });
-    await persist(KEY_EQUIPMENT, next);
+    await persistDevices(next);
     await persist(KEY_BASE_FINGERPRINT, fingerprint);
   },
 
@@ -190,6 +227,6 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
 
   clearDevices: () => {
     set({ devices: [] });
-    void persist(KEY_EQUIPMENT, []);
+    void persistDevices([], { replace: true });
   },
 }));

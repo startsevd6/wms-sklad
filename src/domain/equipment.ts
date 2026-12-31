@@ -65,15 +65,41 @@ export interface EquipmentDevice {
 
 export type EquipmentDraft = Omit<EquipmentDevice, 'id' | 'createdAt' | 'updatedAt' | 'history'>;
 
+export function normalizeSerialNumber(value: string): string {
+  return value.normalize('NFC').replace(/\u00a0/g, ' ').trim().toLowerCase();
+}
+
+const SERIAL_CONFUSABLES: Record<string, string> = {
+  а: 'a', в: 'b', е: 'e', к: 'k', м: 'm', н: 'h', о: 'o', р: 'p', с: 'c', т: 't', у: 'y', х: 'x',
+};
+
+function serialVisualKey(value: string): string {
+  return [...normalizeSerialNumber(value)].map((character) => SERIAL_CONFUSABLES[character] ?? character).join('');
+}
+
+/** Returns another card whose serial differs only by Cyrillic/Latin lookalike letters. */
+export function findSerialLookalike(
+  serialNumber: string,
+  devices: readonly EquipmentDevice[],
+  editingId?: string,
+): EquipmentDevice | null {
+  const serial = normalizeSerialNumber(serialNumber);
+  if (!serial) return null;
+  const visualKey = serialVisualKey(serial);
+  return devices.find((device) => device.id !== editingId
+    && normalizeSerialNumber(device.serialNumber) !== serial
+    && serialVisualKey(device.serialNumber) === visualKey) ?? null;
+}
+
 export function validateEquipment(
   draft: EquipmentDraft,
   devices: readonly EquipmentDevice[],
   editingId?: string,
 ): string | null {
   if (!draft.name.trim()) return 'Укажите наименование устройства.';
-  const serial = draft.serialNumber.trim().toLocaleLowerCase();
+  const serial = normalizeSerialNumber(draft.serialNumber);
   if (serial && devices.some((device) =>
-    device.id !== editingId && device.serialNumber.trim().toLocaleLowerCase() === serial
+    device.id !== editingId && normalizeSerialNumber(device.serialNumber) === serial
   )) {
     return 'Устройство с таким серийным номером уже есть в реестре.';
   }
@@ -178,7 +204,8 @@ export function applyOperationToDevices(
       toAddress: effect.address,
       fromState: device.state,
       toState: state,
-      ...(effect.issuedTo !== undefined ? { fromIssuedTo: device.issuedTo, toIssuedTo: issuedTo } : {}),
+      fromIssuedTo: device.issuedTo,
+      toIssuedTo: issuedTo,
       ...(event.note ? { note: event.note } : {}),
     };
     return {
@@ -230,7 +257,7 @@ export function revertOperationOnDevices(
       source: 'operation',
       action: 'revert',
       eventId,
-      ...(last.operator ? { operator: last.operator } : {}),
+      operator: last.operator ?? '',
       fromAddress: device.address,
       toAddress: address,
       fromState: device.state,
@@ -249,10 +276,12 @@ export function manualHistoryEntries(
   previous: EquipmentDevice | null,
   draft: EquipmentDraft,
   now: number = Date.now(),
+  operator = '',
 ): EquipmentChange[] {
   if (!previous) {
     return [{
       id: newChangeId(), ts: now, source: 'manual', action: 'create',
+      operator: operator.trim(),
       toAddress: draft.address, toState: draft.state, toIssuedTo: draft.issuedTo,
       note: 'Карточка создана',
     }];
@@ -260,9 +289,17 @@ export function manualHistoryEntries(
   const addressChanged = previous.address !== draft.address;
   const stateChanged = previous.state !== draft.state;
   const issuedChanged = previous.issuedTo !== draft.issuedTo;
-  if (!addressChanged && !stateChanged && !issuedChanged) return [];
+  const cardChanged = addressChanged || stateChanged || issuedChanged
+    || previous.name !== draft.name
+    || previous.manufacturer !== draft.manufacturer
+    || previous.model !== draft.model
+    || previous.serialNumber !== draft.serialNumber
+    || previous.catalogId !== draft.catalogId
+    || previous.notes !== draft.notes;
+  if (!cardChanged) return [];
   return [{
     id: newChangeId(), ts: now, source: 'manual', action: 'update',
+    operator: operator.trim(),
     fromAddress: previous.address, toAddress: draft.address,
     fromState: previous.state, toState: draft.state,
     fromIssuedTo: previous.issuedTo, toIssuedTo: draft.issuedTo,
@@ -294,6 +331,9 @@ const CHANGE_ACTIONS: readonly string[] = ['create', 'update', 'move', 'issue', 
 function parseChange(raw: unknown): EquipmentChange {
   if (typeof raw !== 'object' || raw === null) throw new Error('запись истории не является объектом');
   const obj = raw as Record<string, unknown>;
+  if (['__proto__', 'constructor', 'prototype'].some((key) => Object.prototype.hasOwnProperty.call(obj, key))) {
+    throw new Error('запись истории содержит недопустимое поле');
+  }
   const source = requireString(obj.source, 'source');
   const action = requireString(obj.action, 'action');
   if (!CHANGE_SOURCES.includes(source)) throw new Error(`неизвестный источник изменения «${source}»`);
@@ -327,6 +367,9 @@ function parseChange(raw: unknown): EquipmentChange {
 export function parseEquipmentDevice(raw: unknown): EquipmentDevice {
   if (typeof raw !== 'object' || raw === null) throw new Error('запись устройства не является объектом');
   const obj = raw as Record<string, unknown>;
+  if (['__proto__', 'constructor', 'prototype'].some((key) => Object.prototype.hasOwnProperty.call(obj, key))) {
+    throw new Error('запись устройства содержит недопустимое поле');
+  }
   const id = requireString(obj.id, 'id');
   if (!id.trim()) throw new Error('пустой id устройства');
   const name = requireString(obj.name, 'name');
