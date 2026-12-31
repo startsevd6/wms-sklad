@@ -13,7 +13,7 @@ vi.mock('idb-keyval', () => ({
 
 import { useOperationsStore } from '../src/store/operationsStore';
 import { useEquipmentStore } from '../src/store/equipmentStore';
-import type { EquipmentDevice } from '../src/domain/equipment';
+import { EQUIPMENT_STATES, type EquipmentDevice } from '../src/domain/equipment';
 import type { WarehouseEvent } from '../src/domain/events';
 
 const makeEvent = (id: string): WarehouseEvent => ({
@@ -140,6 +140,29 @@ describe('operationsStore: журнал и сохранение', () => {
     expect(useOperationsStore.getState().baseFingerprint).toBe('book-b');
   });
 
+  it('блокировка журнала не блокирует независимый реестр оборудования', async () => {
+    useOperationsStore.setState({ events: [makeEvent('1')], hydrated: true, baseFingerprint: 'journal-book' });
+    useEquipmentStore.setState({ devices: [], hydrated: true, baseFingerprint: null });
+
+    expect(await useOperationsStore.getState().bindToWorkbook('new-book')).toBe(false);
+    expect(await useEquipmentStore.getState().bindToWorkbook('new-book')).toBe(true);
+    expect(useOperationsStore.getState().journalBlocked).toBe(true);
+    expect(useEquipmentStore.getState().equipmentBlocked).toBe(false);
+  });
+
+  it('блокировка реестра оборудования не блокирует независимый журнал', async () => {
+    useOperationsStore.setState({ events: [], hydrated: true, baseFingerprint: null });
+    useEquipmentStore.setState({ devices: [{
+      id: 'device-1', name: 'Коммутатор', manufacturer: '', model: '', serialNumber: '', state: 'working',
+      address: '04-A-01', catalogId: null, issuedTo: null, notes: '', createdAt: 1, updatedAt: 1, history: [],
+    }], hydrated: true, baseFingerprint: 'equipment-book' });
+
+    expect(await useOperationsStore.getState().bindToWorkbook('new-book')).toBe(true);
+    expect(await useEquipmentStore.getState().bindToWorkbook('new-book')).toBe(false);
+    expect(useOperationsStore.getState().journalBlocked).toBe(false);
+    expect(useEquipmentStore.getState().equipmentBlocked).toBe(true);
+  });
+
   it('разрешает явную привязку старого журнала без потери событий', async () => {
     const event = makeEvent('1');
     useOperationsStore.setState({ events: [event], journalBlocked: true });
@@ -218,6 +241,44 @@ describe('operationsStore: откат операций с устройствам
 
     expect(useOperationsStore.getState().events).toEqual([]);
     expect(useEquipmentStore.getState().devices[0].address).toBe('05-B-02');
+  });
+
+  it('полный и частичный MOVE синхронизируют восемь состояний; undo и очистка журнала сохраняют ожидаемый снимок', async () => {
+    const cards = EQUIPMENT_STATES.map((item, index): EquipmentDevice => ({
+      ...device,
+      id: `device-${index + 1}`,
+      serialNumber: `SN-${index + 1}`,
+      state: item.value,
+    }));
+    useEquipmentStore.setState({ devices: cards, hydrated: true });
+
+    const partial: WarehouseEvent = { ...moveEvent, id: 'move-partial-eight', quantity: 2, deviceIds: ['device-1', 'device-2'] };
+    useEquipmentStore.getState().applyOperation(partial);
+    useOperationsStore.getState().addEvent(partial);
+    expect(useEquipmentStore.getState().devices.map((item) => item.address)).toEqual([
+      '05-B-02', '05-B-02', ...Array(6).fill('04-A-01'),
+    ]);
+    expect(useEquipmentStore.getState().devices.map((item) => item.state)).toEqual(EQUIPMENT_STATES.map((item) => item.value));
+
+    expect(useOperationsStore.getState().undoLastEvent()).toEqual(partial);
+    expect(useEquipmentStore.getState().devices.map((item) => item.address)).toEqual(Array(8).fill('04-A-01'));
+    expect(useEquipmentStore.getState().devices.map((item) => item.state)).toEqual(EQUIPMENT_STATES.map((item) => item.value));
+
+    const full: WarehouseEvent = {
+      ...moveEvent,
+      id: 'move-full-eight',
+      to: '06-C-03',
+      quantity: 8,
+      deviceIds: cards.map((item) => item.id),
+    };
+    useEquipmentStore.getState().applyOperation(full);
+    useOperationsStore.getState().addEvent(full);
+    useOperationsStore.getState().clearEvents();
+    await Promise.resolve();
+
+    expect(useOperationsStore.getState().events).toEqual([]);
+    expect(useEquipmentStore.getState().devices.map((item) => item.address)).toEqual(Array(8).fill('06-C-03'));
+    expect(useEquipmentStore.getState().devices.map((item) => item.state)).toEqual(EQUIPMENT_STATES.map((item) => item.value));
   });
 });
 

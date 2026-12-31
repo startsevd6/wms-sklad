@@ -333,4 +333,29 @@ describe('equipmentStore: операции, откат и привязка к к
     expect(useEquipmentStore.getState().equipmentBlocked).toBe(true);
     expect(useEquipmentStore.getState().devices).toEqual([device]);
   });
+
+  it('локальные карточки без fingerprint блокируются при привязке к книге', async () => {
+    useEquipmentStore.setState({ devices: [device], hydrated: true, baseFingerprint: null });
+
+    expect(await useEquipmentStore.getState().bindToWorkbook('book-b', [])).toBe(false);
+    expect(useEquipmentStore.getState().equipmentBlocked).toBe(true);
+    expect(useEquipmentStore.getState().devices).toEqual([device]);
+  });
+
+  it('fingerprint встроенного реестра независимо блокирует только оборудование', async () => {
+    useEquipmentStore.setState({ devices: [], hydrated: true, baseFingerprint: null });
+
+    expect(await useEquipmentStore.getState().bindToWorkbook('book-a', [device], 'book-b')).toBe(false);
+    expect(useEquipmentStore.getState().equipmentBlocked).toBe(true);
+    expect(useEquipmentStore.getState().devices).toEqual([]);
+  });
+
+  it('при совпадающей локальной привязке обнаруживает чужой fingerprint встроенного реестра', async () => {
+    useEquipmentStore.setState({ devices: [], hydrated: true, baseFingerprint: 'book-a' });
+
+    expect(await useEquipmentStore.getState().bindToWorkbook('book-a', [device], 'book-b')).toBe(false);
+    expect(useEquipmentStore.getState().equipmentBlocked).toBe(true);
+    expect(useEquipmentStore.getState().devices).toEqual([]);
+    expect(db.get('wms:equipment-base-fingerprint:v1')).toBeUndefined();
+  });
 });

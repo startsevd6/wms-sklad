@@ -43,7 +43,7 @@ interface EquipmentStateStore {
    * совпадение разблокирует, другая книга блокирует до явного подтверждения или очистки.
    * embedded — реестр из листа WMS_EQUIPMENT (merge по id, побеждает свежий updatedAt).
    */
-  bindToWorkbook: (fingerprint: string, embedded?: EquipmentDevice[] | null) => Promise<boolean>;
+  bindToWorkbook: (fingerprint: string, embedded?: EquipmentDevice[] | null, embeddedFingerprint?: string | null) => Promise<boolean>;
   restoreEmbedded: (devices: EquipmentDevice[], fingerprint: string) => Promise<void>;
   confirmWorkbookBinding: (fingerprint: string) => Promise<void>;
   clearDevices: () => void;
@@ -143,11 +143,14 @@ export const useEquipmentStore = create<EquipmentStateStore>()((set, get) => ({
     void persist(KEY_EQUIPMENT, next);
   },
 
-  bindToWorkbook: async (fingerprint, embedded) => {
+  bindToWorkbook: async (fingerprint, embedded, embeddedFingerprint) => {
     await get().hydrate();
     const { devices, baseFingerprint } = get();
     if (embedded) {
-      if (devices.length > 0 && baseFingerprint !== null && baseFingerprint !== fingerprint) {
+      const hasEquipment = devices.length > 0 || embedded.length > 0;
+      const localMismatch = hasEquipment && baseFingerprint !== fingerprint;
+      const embeddedMismatch = hasEquipment && embeddedFingerprint !== undefined && embeddedFingerprint !== fingerprint;
+      if (localMismatch || embeddedMismatch) {
         set({ equipmentBlocked: true });
         return false;
       }

@@ -5,7 +5,7 @@ import {
   itemRefOf,
   type WarehouseEvent,
 } from '../src/domain/events';
-import { applyOperationToDevices, type EquipmentDevice } from '../src/domain/equipment';
+import { applyOperationToDevices, EQUIPMENT_STATES, type EquipmentDevice } from '../src/domain/equipment';
 import { autoDeviceSelection } from '../src/features/operations/devicePick';
 import type { PositionLike } from '../src/domain/analytics';
 
@@ -85,5 +85,45 @@ describe('операции с qty = 0 и привязанным оборудов
   it('WRITE_OFF с qty = 0 не считается полным и не автовыбирает устройство', () => {
     expect(autoDeviceSelection([device], null, 'WRITE_OFF', zeroPosition.quantity, 1))
       .toEqual({ full: false, ids: [] });
+  });
+});
+
+describe('полные и частичные операции с восемью состояниями карточек', () => {
+  const cards = EQUIPMENT_STATES.map((item, index): EquipmentDevice => ({
+    ...device,
+    id: `device-${index + 1}`,
+    serialNumber: `SN-${index + 1}`,
+    state: item.value,
+  }));
+
+  it('полный MOVE предвыбирает все совместимые карточки и сохраняет их состояния', () => {
+    const selection = autoDeviceSelection(cards, null, 'MOVE', cards.length, cards.length);
+    expect(selection).toEqual({ full: true, ids: cards.map((card) => card.id) });
+
+    const event: WarehouseEvent = {
+      id: 'full-eight-state-move', ts: 10, operator: 'test', type: 'MOVE',
+      from: '04-A-01', to: '04-A-02', itemKey: 't:коммутатор', itemName: 'Коммутатор',
+      quantity: cards.length, deviceIds: selection.ids,
+    };
+    const moved = applyOperationToDevices(cards, event, 20);
+    expect(moved.map(({ state }) => state)).toEqual(EQUIPMENT_STATES.map(({ value }) => value));
+    expect(moved.every((card) => card.address === '04-A-02')).toBe(true);
+  });
+
+  it('частичный MOVE не предвыбирает карточки и обновляет только вручную выбранные', () => {
+    const selection = autoDeviceSelection(cards, null, 'MOVE', cards.length, 2);
+    expect(selection).toEqual({ full: false, ids: [] });
+    const selectedIds = cards.slice(0, 2).map((card) => card.id);
+    const event: WarehouseEvent = {
+      id: 'partial-eight-state-move', ts: 10, operator: 'test', type: 'MOVE',
+      from: '04-A-01', to: '04-A-02', itemKey: 't:коммутатор', itemName: 'Коммутатор',
+      quantity: 2, deviceIds: selectedIds,
+    };
+
+    const moved = applyOperationToDevices(cards, event, 20);
+    expect(moved.map(({ address }) => address)).toEqual([
+      '04-A-02', '04-A-02', ...Array(cards.length - 2).fill('04-A-01'),
+    ]);
+    expect(moved.map(({ state }) => state)).toEqual(EQUIPMENT_STATES.map(({ value }) => value));
   });
 });

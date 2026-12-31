@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import * as XLSX from 'xlsx';
-import { unzipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 import { applyEvents, getUnappliedEvents, itemRefOf, newItemRef, type InventoryEvent, type WarehouseEvent } from '../src/domain/events';
 import { adaptPositions } from '../src/domain/positionAdapter';
@@ -28,6 +28,33 @@ function smallWorkbook(quantity: string): ArrayBuffer {
     ['Тестовый маршрутизатор', '000001'],
   ]), 'Номенклатура');
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+}
+
+/** Подменяет одну ячейку inline-string в OOXML, сохраняя остальные части ZIP без XLSX-пересборки. */
+function replaceSheetCellXml(buffer: ArrayBuffer, sheetName: string, cellRef: string, value: string): ArrayBuffer {
+  const files = unzipSync(new Uint8Array(buffer));
+  const workbookXml = strFromU8(files['xl/workbook.xml']!);
+  const relationshipsXml = strFromU8(files['xl/_rels/workbook.xml.rels']!);
+  const sheet = [...workbookXml.matchAll(/<sheet\b[^>]*>/g)].map((match) => match[0])
+    .find((entry) => new RegExp(`\\bname="${sheetName}"`).test(entry));
+  const rid = sheet ? /\br:id="([^"]+)"/.exec(sheet)?.[1] : null;
+  const relationship = rid
+    ? [...relationshipsXml.matchAll(/<Relationship\b[^>]*\/>/g)].map((match) => match[0])
+      .find((entry) => new RegExp(`\\bId="${rid}"`).test(entry))
+    : null;
+  const target = relationship ? /\bTarget="([^"]+)"/.exec(relationship)?.[1] : null;
+  if (!target) throw new Error(`Missing sheet ${sheetName}`);
+  const path = target.startsWith('/') ? target.slice(1) : `xl/${target.replace(/^\.\//, '')}`;
+  let xml = strFromU8(files[path]!);
+  const escapedRef = cellRef.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cell = new RegExp(`<c\\b(?=[^>]*\\br="${escapedRef}")[^>]*>[\\s\\S]*?<\\/c>`);
+  const escapedValue = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&apos;');
+  if (!cell.test(xml)) throw new Error(`Missing cell ${cellRef} in ${sheetName}`);
+  xml = xml.replace(cell, `<c r="${cellRef}" t="inlineStr"><is><t xml:space="preserve">${escapedValue}</t></is></c>`);
+  files[path] = strToU8(xml);
+  const output = zipSync(files, { level: 6 });
+  return output.buffer.slice(output.byteOffset, output.byteOffset + output.byteLength) as ArrayBuffer;
 }
 
 describe('экспорт обновлённой книги заказчика', () => {
@@ -283,9 +310,46 @@ describe('экспорт и импорт реестра оборудования
   it('повреждённая запись реестра прерывает импорт с понятной ошибкой', () => {
     const { source, parsed, base } = setup();
     const output = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
-    const book = XLSX.read(new Uint8Array(output), { type: 'array' });
-    book.Sheets.WMS_EQUIPMENT!.A2 = { t: 's', v: '{битый json' };
-    const broken = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+    const broken = replaceSheetCellXml(output, 'WMS_EQUIPMENT', 'A2', '{битый json');
     expect(() => parseWorkbook(broken, 'broken.xlsx', 'upload')).toThrow('реестр оборудования WMS_EQUIPMENT');
+  });
+
+  it('повреждённая запись истории WMS_META целиком отклоняет импорт', () => {
+    const { source, parsed, base } = setup();
+    const event: WarehouseEvent = {
+      id: 'damaged-meta-test', ts: 1, operator: 'Тест', type: 'RECEIVE',
+      to: '01-A-02', item: itemRefOf(base.positions[0]!), quantity: 1,
+    };
+    const output = buildUpdatedWorkbook(source, parsed.positions, applyEvents(base.positions, [event]).positions,
+      [event], parsed.fingerprint);
+    const broken = replaceSheetCellXml(output, 'WMS_META', 'A2', '{битый json');
+
+    expect(() => parseWorkbook(broken, 'broken-meta.xlsx', 'upload')).toThrow('историю WMS_META');
+  });
+
+  it('отклоняет валидный JSON с неполной структурой события WMS_META', () => {
+    const { source, parsed, base } = setup();
+    const event: WarehouseEvent = {
+      id: 'damaged-shape-test', ts: 1, operator: 'Тест', type: 'RECEIVE',
+      to: '01-A-02', item: itemRefOf(base.positions[0]!), quantity: 1,
+    };
+    const output = buildUpdatedWorkbook(source, parsed.positions, applyEvents(base.positions, [event]).positions,
+      [event], parsed.fingerprint);
+    const broken = replaceSheetCellXml(output, 'WMS_META', 'A2', JSON.stringify({
+      id: 'damaged-shape-test', ts: 1, operator: 'Тест', type: 'MOVE',
+    }));
+
+    expect(() => parseWorkbook(broken, 'broken-meta-shape.xlsx', 'upload')).toThrow('историю WMS_META');
+  });
+
+  it('не принимает встроенный реестр оборудования, привязанный к другому fingerprint', () => {
+    const { source, parsed, base } = setup();
+    const output = buildUpdatedWorkbook(source, parsed.positions, base.positions, [], parsed.fingerprint, [sampleDevice]);
+    const mismatched = replaceSheetCellXml(output, 'WMS_EQUIPMENT', 'B1', 'foreign-book');
+    const imported = parseWorkbook(mismatched, 'foreign-equipment.xlsx', 'upload');
+
+    expect(imported.fingerprint).toBe(parsed.fingerprint);
+    expect(imported.embeddedEquipmentFingerprint).toBe('foreign-book');
+    expect(imported.embeddedEquipment).toEqual([sampleDevice]);
   });
 });

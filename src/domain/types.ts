@@ -132,6 +132,8 @@ export interface ParsedWorkbook {
   /** Реестр оборудования из скрытого листа WMS_EQUIPMENT (формат WMS_EQUIPMENT_V1). */
   embeddedEquipment: EquipmentDevice[];
   hasEmbeddedEquipment: boolean;
+  /** Отпечаток книги, к которой привязан встроенный реестр оборудования. */
+  embeddedEquipmentFingerprint: string | null;
   /** Отпечаток исходной книги, к которой привязан журнал. */
   fingerprint: string;
   fileName: string;

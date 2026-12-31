@@ -29,6 +29,46 @@ import { rankCandidates, type CatalogTokens } from './matching';
 
 type Row = unknown[];
 
+function parseEmbeddedEvent(value: unknown): WarehouseEvent | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const event = value as Record<string, unknown>;
+  const string = (key: string) => typeof event[key] === 'string';
+  const optionalString = (key: string) => event[key] === undefined || typeof event[key] === 'string';
+  const number = (key: string) => typeof event[key] === 'number' && Number.isFinite(event[key]);
+  const deviceIds = () => event.deviceIds === undefined ||
+    (Array.isArray(event.deviceIds) && event.deviceIds.every((id) => typeof id === 'string'));
+  if (!string('id') || !event.id || !number('ts') || !string('operator') || !optionalString('note')) return null;
+
+  switch (event.type) {
+    case 'RECEIVE': {
+      const item = event.item;
+      if (!string('to') || !number('quantity') || !optionalString('docRef') ||
+        !item || typeof item !== 'object' || Array.isArray(item)) return null;
+      const ref = item as Record<string, unknown>;
+      if (typeof ref.key !== 'string' || typeof ref.name !== 'string' || typeof ref.barcode !== 'string' ||
+        !(typeof ref.nomenclatureId === 'string' || ref.nomenclatureId === null) ||
+        !(typeof ref.category === 'string' || ref.category === null)) return null;
+      return event as unknown as WarehouseEvent;
+    }
+    case 'MOVE':
+      return string('from') && string('to') && string('itemKey') && string('itemName') &&
+        number('quantity') && deviceIds() ? event as unknown as WarehouseEvent : null;
+    case 'ISSUE':
+      return string('at') && string('itemKey') && string('itemName') && number('quantity') &&
+        optionalString('docRef') && optionalString('recipient') && optionalString('sessionId') && deviceIds()
+        ? event as unknown as WarehouseEvent : null;
+    case 'ADJUST':
+      return string('at') && string('itemKey') && string('itemName') && number('delta') &&
+        (event.reason === 'WRITE_OFF' || event.reason === 'CORRECTION') && deviceIds()
+        ? event as unknown as WarehouseEvent : null;
+    case 'INVENTORY':
+      return string('at') && string('itemKey') && string('itemName') && number('plan') && number('fact') &&
+        optionalString('sessionId') ? event as unknown as WarehouseEvent : null;
+    default:
+      return null;
+  }
+}
+
 interface SheetRows {
   rows: Row[];
   /** смещение начала диапазона листа (0-based), чтобы получать настоящие адреса ячеек */
@@ -621,10 +661,8 @@ export function parseWorkbook(
     ? metaRows.slice(1).map((row, index) => {
         if (typeof row[0] !== 'string') throw new Error(`Повреждена запись истории WMS_META, строка ${index + 2}.`);
         try {
-          const event = JSON.parse(row[0]) as WarehouseEvent;
-          const validType = ['RECEIVE', 'MOVE', 'ISSUE', 'ADJUST', 'INVENTORY'].includes(event.type);
-          if (!event || typeof event.id !== 'string' || typeof event.ts !== 'number' ||
-            typeof event.operator !== 'string' || !validType) {
+          const event = parseEmbeddedEvent(JSON.parse(row[0]));
+          if (!event) {
             throw new Error('неверная структура события');
           }
           return event;
@@ -640,6 +678,9 @@ export function parseWorkbook(
     ? XLSX.utils.sheet_to_json<unknown[]>(equipmentSheet, { header: 1, defval: null })
     : [];
   const hasEmbeddedEquipment = equipmentRows[0]?.[0] === 'WMS_EQUIPMENT_V1';
+  const embeddedEquipmentFingerprint = hasEmbeddedEquipment && typeof equipmentRows[0]?.[1] === 'string'
+    ? equipmentRows[0][1]
+    : null;
   const embeddedEquipment: EquipmentDevice[] = hasEmbeddedEquipment
     ? equipmentRows.slice(1).map((row, index) => {
         if (typeof row[0] !== 'string') throw new Error(`Повреждена запись реестра WMS_EQUIPMENT, строка ${index + 2}.`);
@@ -657,6 +698,7 @@ export function parseWorkbook(
     hasEmbeddedHistory,
     embeddedEquipment,
     hasEmbeddedEquipment,
+    embeddedEquipmentFingerprint,
     fingerprint,
     fileName,
     source,

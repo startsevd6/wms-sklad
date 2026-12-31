@@ -81,6 +81,7 @@ async function prepareRegistries(parsed: ParsedWorkbook): Promise<RegistryBindin
   const equipmentOk = await equipment.bindToWorkbook(
     parsed.fingerprint,
     parsed.hasEmbeddedEquipment ? parsed.embeddedEquipment : null,
+    parsed.hasEmbeddedEquipment ? parsed.embeddedEquipmentFingerprint : undefined,
   );
   return { journal, equipment: equipmentOk };
 }
