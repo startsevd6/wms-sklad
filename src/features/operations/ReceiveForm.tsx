@@ -11,9 +11,11 @@ import {
 } from '../../domain/events';
 import { submitEvent } from '../../store/effective';
 import { CellInput } from './CellInput';
+import { useSubmitGuard } from './useSubmitGuard';
 import type { FormProps } from './types';
 
 export function ReceiveForm({ snapshot, operator, notify }: FormProps) {
+  const { pending, run } = useSubmitGuard();
   const [itemText, setItemText] = useState('');
   const [barcode, setBarcode] = useState('');
   const [qty, setQty] = useState('1');
@@ -113,7 +115,7 @@ export function ReceiveForm({ snapshot, operator, notify }: FormProps) {
         </label>
       </div>
       <div className="op-actions">
-        <button type="button" className="op-btn-primary" disabled={!itemText.trim()} onClick={submit}>
+        <button type="button" className="op-btn-primary" disabled={!itemText.trim() || pending} onClick={() => run(submit)}>
           Принять на склад
         </button>
       </div>

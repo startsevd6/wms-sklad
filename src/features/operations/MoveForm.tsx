@@ -8,8 +8,16 @@ import { CellInput } from './CellInput';
 import { DevicePicker } from './DevicePicker';
 import { autoDeviceSelection, cellDevices } from './devicePick';
 import type { FormProps } from './types';
+import { useSubmitGuard } from './useSubmitGuard';
+
+function moveHint(index: ReturnType<typeof buildIndex>, itemName: string | undefined) {
+  if (!itemName) return null;
+  const result = suggestSlot(index, itemName, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
+  return result.primary ? { address: result.primary.address, reason: result.primary.reason } : null;
+}
 
 export function MoveForm({ snapshot, operator, notify }: FormProps) {
+  const { pending, run } = useSubmitGuard();
   const devices = useEquipmentStore((s) => s.devices);
   const [from, setFrom] = useState('');
   const [pickKey, setPickKey] = useState('');
@@ -31,13 +39,8 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
   const qty = qtyEdit?.key === editKey ? qtyEdit.value : itemQty === undefined ? '' : String(itemQty);
   const setQty = (value: string) => setQtyEdit({ key: editKey, value });
 
-  const index = useMemo(() => buildIndex(snapshot.positions), [snapshot]);
-  const itemName = item?.name;
-  const hint = useMemo(() => {
-    if (!itemName) return null;
-    const r = suggestSlot(index, itemName, { slotsNeeded: 1, shelvesOf: placeableShelvesOf });
-    return r.primary ? { address: r.primary.address, reason: r.primary.reason } : null;
-  }, [index, itemName]);
+  const index = useMemo(() => buildIndex(snapshot.positions), [snapshot.positions]);
+  const hint = moveHint(index, item?.name);
 
   // Устройства исходной ячейки: при полном перемещении предвыбираются, при частичном — выбор вручную.
   const candidates = item ? cellDevices(devices, fromAddr) : [];
@@ -124,7 +127,7 @@ export function MoveForm({ snapshot, operator, notify }: FormProps) {
         </label>
       </div>
       <div className="op-actions">
-        <button type="button" className="op-btn-primary" disabled={!item} onClick={submit}>
+        <button type="button" className="op-btn-primary" disabled={!item || pending} onClick={() => run(submit)}>
           Переместить
         </button>
       </div>

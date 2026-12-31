@@ -1,9 +1,10 @@
 import { create } from 'zustand';
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { downloadWorkbook } from '../domain/exportXlsx';
+import { downloadWorkbook } from '../shared/lib/downloadWorkbook';
 import type { DerivedPosition, WarehouseEvent } from '../domain/events';
 import type { ParsedWorkbook } from '../domain/types';
 import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from './equipmentStore';
+import { hasCrossTabLocks, updateStored } from './idbUpdate';
 
 const KEY_EVENTS = 'wms:events:v1';
 const KEY_OPERATOR = 'wms:operator:v1';
@@ -15,6 +16,56 @@ async function persist(key: string, value: unknown): Promise<void> {
     await idbSet(key, value);
   } catch (err) {
     console.error('IndexedDB: не удалось сохранить', key, err);
+  }
+}
+
+function storedEvents(value: unknown): WarehouseEvent[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((event): event is WarehouseEvent => {
+    if (typeof event !== 'object' || event === null) return false;
+    const item = event as Record<string, unknown>;
+    if (typeof item.id !== 'string' || typeof item.ts !== 'number' || !Number.isFinite(item.ts)
+      || typeof item.operator !== 'string') return false;
+    const strings = (...keys: string[]) => keys.every((key) => typeof item[key] === 'string');
+    const quantity = (key: string) => typeof item[key] === 'number' && Number.isFinite(item[key]);
+    switch (item.type) {
+      case 'RECEIVE': {
+        const ref = item.item;
+        return strings('to') && quantity('quantity') && typeof ref === 'object' && ref !== null
+          && ['key', 'name', 'barcode'].every((key) => typeof (ref as Record<string, unknown>)[key] === 'string');
+      }
+      case 'MOVE': return strings('from', 'to', 'itemKey', 'itemName') && quantity('quantity');
+      case 'ISSUE': return strings('at', 'itemKey', 'itemName') && quantity('quantity');
+      case 'ADJUST': return strings('at', 'itemKey', 'itemName') && quantity('delta')
+        && (item.reason === 'WRITE_OFF' || item.reason === 'CORRECTION');
+      case 'INVENTORY': return strings('at', 'itemKey', 'itemName') && quantity('plan') && quantity('fact');
+      default: return false;
+    }
+  });
+}
+
+async function persistEvents(
+  events: WarehouseEvent[],
+  mode: 'merge' | 'replace' | 'remove' = 'merge',
+  removeIds: string[] = [],
+): Promise<void> {
+  if (!hasCrossTabLocks()) {
+    await persist(KEY_EVENTS, events);
+    return;
+  }
+  try {
+    await updateStored<unknown>(KEY_EVENTS, (current) => {
+      if (mode === 'replace') return events;
+      const merged = new Map(storedEvents(current).map((event) => [event.id, event]));
+      if (mode === 'remove') {
+        for (const id of removeIds) merged.delete(id);
+      } else {
+        for (const event of events) merged.set(event.id, event);
+      }
+      return [...merged.values()];
+    });
+  } catch (err) {
+    console.error('IndexedDB: не удалось сохранить журнал', err);
   }
 }
 
@@ -56,13 +107,13 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
           idbGet<string>(KEY_BASE_FINGERPRINT),
         ]);
         set((s) => {
-          const savedEvents = events ?? [];
+          const savedEvents = storedEvents(events);
           const savedIds = new Set(savedEvents.map((event) => event.id));
           const pendingEvents = s.events.filter((event) => !savedIds.has(event.id));
           return {
             events: [...savedEvents, ...pendingEvents],
             operator: s.operator || operator || '',
-            baseFingerprint: baseFingerprint ?? null,
+            baseFingerprint: typeof baseFingerprint === 'string' ? baseFingerprint : null,
             hydrated: true,
           };
         });
@@ -81,7 +132,19 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     await get().hydrate();
     const { events, baseFingerprint } = get();
     if (events.length === 0) {
-      await idbSet(KEY_BASE_FINGERPRINT, fingerprint);
+      let accepted = false;
+      try {
+        const stored = await updateStored<unknown>(KEY_BASE_FINGERPRINT, (current) =>
+          typeof current === 'string' && current !== fingerprint && current !== baseFingerprint ? current : fingerprint);
+        accepted = stored === fingerprint;
+      } catch (err) {
+        console.error('IndexedDB: не удалось проверить привязку журнала', err);
+        accepted = true;
+      }
+      if (!accepted) {
+        set({ journalBlocked: true });
+        return false;
+      }
       set({ baseFingerprint: fingerprint, journalBlocked: false });
       return true;
     }
@@ -111,7 +174,7 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     const embeddedIds = new Set(embedded.map((event) => event.id));
     const events = [...embedded, ...local.filter((event) => !embeddedIds.has(event.id))];
     set({ events, baseFingerprint: fingerprint, journalBlocked: false, hydrated: true });
-    await persist(KEY_EVENTS, events);
+    await persistEvents(events);
     await persist(KEY_BASE_FINGERPRINT, fingerprint);
     return true;
   },
@@ -120,7 +183,7 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     if (get().journalBlocked) return;
     const events = [...get().events, event];
     set({ events });
-    void persist(KEY_EVENTS, events);
+    void persistEvents(events);
   },
 
   undoLastEvent: () => {
@@ -129,7 +192,7 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
     if (!last) return undefined;
     const next = events.slice(0, -1);
     set({ events: next });
-    void persist(KEY_EVENTS, next);
+    void persistEvents(next, 'remove', [last.id]);
     // Откат операции возвращает и карточки привязанных устройств (адрес/статус/передачу).
     useEquipmentStore.getState().revertOperation(last.id);
     return last;
@@ -137,12 +200,12 @@ export const useOperationsStore = create<OperationsState>()((set, get) => ({
 
   clearEvents: () => {
     set({ events: [] });
-    void persist(KEY_EVENTS, []);
+    void persistEvents([], 'replace');
   },
 
   replaceEvents: (events) => {
     set({ events });
-    void persist(KEY_EVENTS, events);
+    void persistEvents(events, 'replace');
   },
 
   setOperator: (operator) => {

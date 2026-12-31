@@ -4,6 +4,8 @@ import { filterEvents } from '../../domain/history';
 import { useOperationsStore } from '../../store/operationsStore';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import type { Notice } from './types';
+import { formatDateTime, userErrorMessage } from '../../shared/lib/format';
+import { useSubmitGuard } from './useSubmitGuard';
 
 const SHOW = 200;
 
@@ -13,6 +15,7 @@ interface Props {
 }
 
 export function Journal({ snapshot, notify }: Props) {
+  const exportGuard = useSubmitGuard();
   const events = useOperationsStore((s) => s.events);
   const undo = useOperationsStore((s) => s.undoLastEvent);
   const clear = useOperationsStore((s) => s.clearEvents);
@@ -50,7 +53,7 @@ export function Journal({ snapshot, notify }: Props) {
       exportXlsx(parsed, snapshot.positions);
       notify({ kind: 'ok', text: 'Обновлённая книга Excel подготовлена к скачиванию.' });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Неизвестная ошибка экспорта';
+      const message = userErrorMessage(error, 'Не удалось выгрузить книгу. Проверьте данные и повторите попытку.');
       notify({ kind: 'err', text: `Не удалось сформировать Excel: ${message}` });
     }
   }
@@ -103,7 +106,7 @@ export function Journal({ snapshot, notify }: Props) {
           <button type="button" className="an-btn" onClick={onClear} disabled={events.length === 0}>
             Очистить
           </button>
-          <button type="button" className="op-btn-primary" disabled={!parsed || journalBlocked} onClick={onExport}>
+          <button type="button" className="op-btn-primary" disabled={!parsed || journalBlocked || exportGuard.pending} onClick={() => exportGuard.run(onExport)}>
             Скачать обновлённый sklad.xlsx
           </button>
         </div>
@@ -167,7 +170,7 @@ export function Journal({ snapshot, notify }: Props) {
               <div className="op-row-top">
                 <span className="op-badge">{EVENT_LABEL[e.type]}</span>
                 <span className="an-muted">
-                  {new Date(e.ts).toLocaleString('ru-RU')}
+                  {formatDateTime(e.ts)}
                   {e.operator ? ` · ${e.operator}` : ''}
                 </span>
               </div>

@@ -1,17 +1,21 @@
 import { useMemo, useState } from 'react';
 import { RACKS } from '../../domain/analytics';
 import { EPS, parseQty } from '../../domain/events';
+import { formatDate } from '../../shared/lib/format';
 import { lastCheckMap } from '../../domain/history';
 import { submitEvent } from '../../store/effective';
 import { useEquipmentStore } from '../../store/equipmentStore';
 import { useOperationsStore } from '../../store/operationsStore';
+import { inventoryDeviceMismatch } from './inventoryValidation';
 import { linkedCellDevices } from './devicePick';
 import type { FormProps } from './types';
+import { useSubmitGuard } from './useSubmitGuard';
 
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
-const fmtDate = (ts: number) => new Date(ts).toLocaleDateString('ru-RU');
+const fmtDate = formatDate;
 
 export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
+  const { pending, run } = useSubmitGuard();
   const events = useOperationsStore((s) => s.events);
   const devices = useEquipmentStore((s) => s.devices);
   const [rack, setRack] = useState('03');
@@ -151,7 +155,7 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
             const last = checkedAt(p);
             // Инвентаризация не меняет карточки устройств: только подсказка о расхождении количества.
             const deviceCount = linkedCellDevices(devices, p.address, p.nomenclatureId).length;
-            const deviceMismatch = deviceCount > 0 && !unknownQty && Math.abs(deviceCount - p.quantity) > EPS;
+            const deviceMismatch = inventoryDeviceMismatch(deviceCount, p.quantity);
             return (
               <tr key={p.id} className={p.origin === 'event' ? 'is-new' : undefined}>
                 <td className="an-num">{p.address}</td>
@@ -204,7 +208,7 @@ export function InventoryPanel({ snapshot, operator, notify }: FormProps) {
         <button type="button" className="an-btn" onClick={fillAllEqual} disabled={rows.length === 0}>
           Остальные совпадают
         </button>
-        <button type="button" className="op-btn-primary" onClick={commit} disabled={filled.length === 0}>
+        <button type="button" className="op-btn-primary" onClick={() => run(commit)} disabled={filled.length === 0 || pending}>
           Провести сверку ({filled.length})
         </button>
       </div>

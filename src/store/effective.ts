@@ -4,7 +4,7 @@ import { useOperationsStore } from './operationsStore';
 import { EQUIPMENT_BLOCKED_TEXT, useEquipmentStore } from './equipmentStore';
 import { validateOperationDevices } from '../domain/equipment';
 import { adaptPositions } from '../domain/positionAdapter';
-import { createPositionIndex } from '../features/search/searchIndex';
+import { createPositionIndex } from '../shared/lib/searchIndex';
 import type { ParsedWorkbook, ResolvedMatch } from '../domain/types';
 import type { PositionLike } from '../domain/analytics';
 import {
@@ -44,7 +44,6 @@ export function getEffectiveSnapshot(): Snapshot {
   const { parsed, matchByNameKey } = useWarehouseStore.getState();
   const events = useOperationsStore.getState().events;
   const journalBlocked = useOperationsStore.getState().journalBlocked;
-  const pendingEvents = journalBlocked ? [] : getUnappliedEvents(events, parsed?.embeddedEvents ?? []);
   if (
     snapCache &&
     snapCache.src === parsed &&
@@ -54,6 +53,7 @@ export function getEffectiveSnapshot(): Snapshot {
   ) {
     return snapCache.snap;
   }
+  const pendingEvents = journalBlocked ? [] : getUnappliedEvents(events, parsed?.embeddedEvents ?? []);
   const snap = applyEvents(baseFor(parsed, matchByNameKey), pendingEvents);
   snapCache = { src: parsed, links: matchByNameKey, events, blocked: journalBlocked, snap };
   return snap;
@@ -92,7 +92,7 @@ export type SubmitResult = { ok: true; event: WarehouseEvent } | { ok: false; er
 export function submitEvent(draft: EventDraft): SubmitResult {
   // ТЗ 4.3: в истории должно быть видно, кто провёл операцию. Без оператора запись не принимаем.
   if (useOperationsStore.getState().journalBlocked) {
-    return { ok: false, error: 'Журнал заблокирован: загрузите исходную книгу, подтвердите привязку после проверки или очистите журнал перед началом работы с другой книгой.' };
+    return { ok: false, error: 'Журнал заблокирован: загрузите исходную книгу, подтвердите привязку на вкладке «Операции» после проверки или очистите журнал перед началом работы с другой книгой.' };
   }
   if (!draft.operator.trim()) {
     return { ok: false, error: 'Укажите оператора (поле «Оператор» вверху): без него операция не попадёт в журнал' };

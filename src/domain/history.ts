@@ -1,6 +1,7 @@
 // История операций (ТЗ 4.3, 5.3): выборки из журнала событий. Чистая логика без React и хранилищ.
 
 import { EPS, describeEvent, EVENT_LABEL, type WarehouseEvent } from './events';
+import { foldYo } from '../shared/lib/normalize';
 
 /** Ячейки, которых касается событие (откуда/куда). */
 export function eventAddresses(e: WarehouseEvent): string[] {
@@ -47,16 +48,16 @@ function searchable(e: WarehouseEvent): string {
       : e.type === 'RECEIVE'
         ? [e.docRef, e.item.barcode]
         : [];
-  return [EVENT_LABEL[e.type], describeEvent(e), e.operator, e.note, ...extra]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase()
-    .replace(/ё/g, 'е');
+  return foldYo(
+    [EVENT_LABEL[e.type], describeEvent(e), e.operator, e.note, ...extra]
+      .filter(Boolean)
+      .join(' '),
+  );
 }
 
 /** Фильтр журнала по типу, периоду и тексту. Порядок событий сохраняется. */
 export function filterEvents(events: readonly WarehouseEvent[], f: EventFilter): WarehouseEvent[] {
-  const text = (f.text ?? '').trim().toLowerCase().replace(/ё/g, 'е');
+  const text = foldYo((f.text ?? '').trim());
   const from = f.from ? dayStart(f.from) : -Infinity;
   const to = f.to ? dayEnd(f.to) : Infinity;
   return events.filter((e) => {

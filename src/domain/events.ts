@@ -97,6 +97,14 @@ export interface MoveEvent extends EventBase {
 
 export type AdjustReason = 'WRITE_OFF' | 'CORRECTION';
 
+/** Converts the amount entered in the adjustment form to an event delta. */
+export function adjustmentDelta(reason: AdjustReason, amount: number): number | null {
+  if (!Number.isFinite(amount) || Math.abs(amount) <= EPS || (reason === 'WRITE_OFF' && amount < 0)) {
+    return null;
+  }
+  return reason === 'WRITE_OFF' ? -amount : amount;
+}
+
 /** Относительная корректировка (delta < 0 — списание). */
 export interface AdjustEvent extends EventBase {
   type: 'ADJUST';

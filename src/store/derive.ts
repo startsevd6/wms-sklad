@@ -1,5 +1,5 @@
 import type { ItemLink, ParsedWorkbook, ResolvedMatch } from '../domain/types';
-import { createPositionIndex, type PositionIndex } from '../features/search/searchIndex';
+import { createPositionIndex, type PositionIndex } from '../shared/lib/searchIndex';
 
 export interface Derived {
   matchByNameKey: Record<string, ResolvedMatch>;
@@ -13,7 +13,7 @@ export interface Derived {
  * считает всё производное. Вызывается при импорте и при каждом изменении связок.
  */
 export function deriveFrom(parsed: ParsedWorkbook, links: Record<string, ItemLink>): Derived {
-  const matchByNameKey: Record<string, ResolvedMatch> = {};
+  const matchByNameKey = Object.create(null) as Record<string, ResolvedMatch>;
 
   for (const [nameKey, base] of Object.entries(parsed.baseMatches)) {
     const link = links[nameKey];
@@ -31,7 +31,7 @@ export function deriveFrom(parsed: ParsedWorkbook, links: Record<string, ItemLin
   }
 
   const staleLinkKeys = Object.values(links)
-    .filter((l) => !parsed.catalogById[l.catalogId])
+    .filter((l) => !parsed.baseMatches[l.nameKey] || !parsed.catalogById[l.catalogId])
     .map((l) => l.nameKey);
 
   return { matchByNameKey, staleLinkKeys, searchIndex: createPositionIndex(parsed, matchByNameKey) };

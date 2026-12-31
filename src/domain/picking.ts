@@ -2,7 +2,7 @@
 // в порядке обхода. Чистая доменная логика: без React, Zustand и DOM.
 
 import { SHELVES, normalizeName } from './analytics';
-import { EPS, type DerivedPosition } from './events';
+import { EPS, type DerivedPosition, type WarehouseEvent } from './events';
 
 export interface PickLine {
   itemKey: string;
@@ -36,6 +36,23 @@ export interface PickPlan {
   /** Задания в порядке обхода склада. */
   tasks: PickTask[];
   shortages: PickShortage[];
+}
+
+export const pickTaskKey = (task: Pick<PickTask, 'address' | 'itemKey'>): string =>
+  `${task.address}|${task.itemKey}`;
+
+/** Completed rows are derived from the active journal so undo makes a row pending again. */
+export function completedPickTaskKeys(
+  tasks: readonly PickTask[],
+  events: readonly WarehouseEvent[],
+  sessionId: string,
+): Set<string> {
+  const planned = new Set(tasks.map(pickTaskKey));
+  return new Set(events
+    .filter((event): event is Extract<WarehouseEvent, { type: 'ISSUE' }> =>
+      event.type === 'ISSUE' && event.sessionId === sessionId)
+    .map((event) => pickTaskKey({ address: event.at, itemKey: event.itemKey }))
+    .filter((key) => planned.has(key)));
 }
 
 export type ResolveResult =

@@ -30,20 +30,25 @@ export function computeOperationalKpis(
   positions: readonly DerivedPosition[],
   now: number = Date.now(),
 ): OperationalKpis {
+  const eventsAsOfNow = events.filter((e) => e.ts <= now);
   // Последняя проверка каждой пары «ячейка + товар»
   const latestCheck = new Map<string, Extract<WarehouseEvent, { type: 'INVENTORY' }>>();
-  for (const e of events) if (e.type === 'INVENTORY') latestCheck.set(`${e.at}|${e.itemKey}`, e);
+  for (const e of eventsAsOfNow) {
+    if (e.type !== 'INVENTORY') continue;
+    const key = `${e.at}|${e.itemKey}`;
+    if (e.ts >= (latestCheck.get(key)?.ts ?? -Infinity)) latestCheck.set(key, e);
+  }
   const checks = [...latestCheck.values()];
   const matched = checks.filter(inventoryMatched).length;
 
-  const checkedKeys = lastCheckMap(events);
+  const checkedKeys = lastCheckMap(eventsAsOfNow);
   const checkedPositions = positions.filter((p) => checkedKeys.has(`${p.address}|${p.itemKey}`)).length;
 
   const last7Days: OperationalKpis['last7Days'] = { RECEIVE: 0, MOVE: 0, ISSUE: 0, ADJUST: 0, INVENTORY: 0 };
   let issuedUnits30Days = 0;
   const sessions = new Map<string, number[]>();
-  for (const e of events) {
-    if (e.ts >= now - 7 * DAY) last7Days[e.type]++;
+  for (const e of eventsAsOfNow) {
+    if (e.ts >= now - 7 * DAY && e.ts <= now) last7Days[e.type]++;
     if (e.type === 'ISSUE') {
       if (e.ts >= now - 30 * DAY) issuedUnits30Days += e.quantity;
       if (e.sessionId) sessions.set(e.sessionId, [...(sessions.get(e.sessionId) ?? []), e.ts]);

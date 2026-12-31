@@ -1,14 +1,16 @@
 import { Fragment, useMemo, useState } from 'react';
 import { isIn3DLayout } from '../../config/physicalLayout';
 import { EPS, parseQty } from '../../domain/events';
-import { knownItemNames, planPicking, resolveItem, type PickLine, type PickPlan, type PickTask } from '../../domain/picking';
+import { completedPickTaskKeys, knownItemNames, pickTaskKey, planPicking, resolveItem, type PickLine, type PickPlan, type PickTask } from '../../domain/picking';
 import { submitEvent } from '../../store/effective';
 import { useEquipmentStore } from '../../store/equipmentStore';
+import { useOperationsStore } from '../../store/operationsStore';
 import { useWarehouseStore } from '../../store/warehouseStore';
 import { Placement3DBadge } from '../warehouse-3d/Placement3DBadge';
 import { DevicePicker } from './DevicePicker';
 import { autoDeviceIds, cellDevices } from './devicePick';
 import type { FormProps } from './types';
+import { useSubmitGuard } from './useSubmitGuard';
 
 interface LineDraft {
   id: number;
@@ -22,22 +24,26 @@ interface ActivePlan extends PickPlan {
   recipient: string;
 }
 
-const taskKey = (t: PickTask) => `${t.address}|${t.itemKey}`;
-
 /** Выдача и комплектация: список «товар + количество» → отбор по ячейкам в порядке обхода → подтверждение по строкам. */
 export function IssueForm({ snapshot, operator, notify }: FormProps) {
+  const { pending: submitPending, run } = useSubmitGuard();
   const selectAddress = useWarehouseStore((s) => s.selectAddress);
   const setTab = useWarehouseStore((s) => s.setTab);
   const devices = useEquipmentStore((s) => s.devices);
+  const events = useOperationsStore((s) => s.events);
 
   const [docRef, setDocRef] = useState('');
   const [recipient, setRecipient] = useState('');
   const [lines, setLines] = useState<LineDraft[]>([{ id: 1, query: '', qty: '' }]);
   const [plan, setPlan] = useState<ActivePlan | null>(null);
-  const [done, setDone] = useState<Set<string>>(new Set());
   const [errors, setErrors] = useState<string[]>([]);
   // Выбор устройств на строку отбора: полный отбор предвыбирает карточки, частичный — вручную.
   const [devicePicks, setDevicePicks] = useState<Record<string, string[]>>({});
+
+  const done = useMemo(
+    () => plan ? completedPickTaskKeys(plan.tasks, events, plan.sessionId) : new Set<string>(),
+    [events, plan],
+  );
 
   const names = useMemo(() => knownItemNames(snapshot.positions), [snapshot]);
 
@@ -60,14 +66,14 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
       ?.find((p) => p.itemKey === t.itemKey)?.nomenclatureId ?? null;
     const full = t.available > EPS && t.take >= t.available - EPS;
     const autoIds = full ? autoDeviceIds(candidates, nomenclatureId) : [];
-    return { candidates, ids: devicePicks[taskKey(t)] ?? autoIds };
+    return { candidates, ids: devicePicks[pickTaskKey(t)] ?? autoIds };
   }
 
   function toggleDevice(t: PickTask, id: string) {
     const { ids } = taskDevices(t);
     setDevicePicks((prev) => ({
       ...prev,
-      [taskKey(t)]: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
+      [pickTaskKey(t)]: ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id],
     }));
   }
 
@@ -86,7 +92,6 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
     setErrors(problems);
     if (problems.length > 0) return;
 
-    setDone(new Set());
     setDevicePicks({});
     setPlan({
       ...planPicking(snapshot.positions, request, { isPhysical: isIn3DLayout }),
@@ -115,7 +120,6 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
       notify({ kind: 'err', text: `${t.address}: ${res.error}` });
       return false;
     }
-    setDone((prev) => new Set(prev).add(taskKey(t)));
     return true;
   }
 
@@ -123,7 +127,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
     if (!plan) return;
     let ok = 0;
     for (const t of plan.tasks) {
-      if (done.has(taskKey(t))) continue;
+      if (done.has(pickTaskKey(t))) continue;
       if (!issue(t)) return; // первая ошибка останавливает: оператор увидит её и разберётся
       ok++;
     }
@@ -132,7 +136,6 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
 
   function reset() {
     setPlan(null);
-    setDone(new Set());
     setDevicePicks({});
     setErrors([]);
     setLines([{ id: 1, query: '', qty: '' }]);
@@ -145,7 +148,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
     setTab('warehouse');
   }
 
-  const pending = plan ? plan.tasks.filter((t) => !done.has(taskKey(t))).length : 0;
+  const remainingTasks = plan ? plan.tasks.filter((t) => !done.has(pickTaskKey(t))).length : 0;
 
   return (
     <>
@@ -176,6 +179,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
               <input
                 type="text"
                 list="issue-items"
+                aria-label={`Наименование или штрихкод, строка ${lines.indexOf(l) + 1}`}
                 value={l.query}
                 disabled={!!plan}
                 placeholder="Название или штрихкод"
@@ -184,11 +188,13 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
               <input
                 type="text"
                 inputMode="decimal"
+                aria-label={`Количество, строка ${lines.indexOf(l) + 1}`}
                 value={l.qty}
                 disabled={!!plan}
                 onChange={(e) => patchLine(l.id, { qty: e.target.value })}
               />
               <button type="button" className="an-btn" disabled={!!plan || lines.length === 1}
+                      aria-label={`Убрать строку ${lines.indexOf(l) + 1}`}
                       title="Убрать строку" onClick={() => removeLine(l.id)}>
                 ×
               </button>
@@ -215,7 +221,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
       {plan && (
         <>
           <div className="op-pick-head">
-            Отбор {plan.docRef ? `по ${plan.docRef} ` : ''}— ячеек: {plan.tasks.length}, осталось: {pending}
+            Отбор {plan.docRef ? `по ${plan.docRef} ` : ''}— ячеек: {plan.tasks.length}, осталось: {remainingTasks}
           </div>
 
           {plan.shortages.map((s) => (
@@ -243,10 +249,10 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
                 <tr><td colSpan={6} className="an-muted">Отбирать нечего.</td></tr>
               )}
               {plan.tasks.map((t, i) => {
-                const isDone = done.has(taskKey(t));
+                const isDone = done.has(pickTaskKey(t));
                 const { candidates, ids } = taskDevices(t);
                 return (
-                  <Fragment key={taskKey(t)}>
+                  <Fragment key={pickTaskKey(t)}>
                     <tr className={isDone ? 'is-done' : undefined}>
                       <td className="an-num">{i + 1}</td>
                       <td>
@@ -262,7 +268,7 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
                         {isDone ? (
                           <span className="tone-ok">✓ выдано</span>
                         ) : (
-                          <button type="button" className="op-btn-primary" onClick={() => issue(t)}>Отобрано</button>
+                          <button type="button" className="op-btn-primary" disabled={submitPending} onClick={() => run(() => issue(t))}>Отобрано</button>
                         )}
                       </td>
                     </tr>
@@ -286,11 +292,11 @@ export function IssueForm({ snapshot, operator, notify }: FormProps) {
           </div>
 
           <div className="op-actions">
-            <button type="button" className="op-btn-primary" onClick={issueAll} disabled={pending === 0}>
-              Отобрать всё ({pending})
+            <button type="button" className="op-btn-primary" onClick={() => run(issueAll)} disabled={remainingTasks === 0 || submitPending}>
+              Отобрать всё ({remainingTasks})
             </button>
             <button type="button" className="an-btn" onClick={reset}>
-              {pending === 0 ? 'Новый отбор' : 'Отменить отбор'}
+              {remainingTasks === 0 ? 'Новый отбор' : 'Отменить отбор'}
             </button>
           </div>
         </>

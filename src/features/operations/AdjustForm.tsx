@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { checkAddress, describeEvent, parseQty, REASON_LABEL, type AdjustReason } from '../../domain/events';
+import { adjustmentDelta, checkAddress, describeEvent, parseQty, REASON_LABEL, type AdjustReason } from '../../domain/events';
 import { submitEvent } from '../../store/effective';
 import { useEquipmentStore } from '../../store/equipmentStore';
 import { CellInput } from './CellInput';
@@ -7,6 +7,7 @@ import { DevicePicker } from './DevicePicker';
 import { autoDeviceSelection, cellDevices } from './devicePick';
 import { describeCell } from './cellInfo';
 import type { FormProps } from './types';
+import { useSubmitGuard } from './useSubmitGuard';
 
 type Reason = AdjustReason;
 
@@ -15,6 +16,7 @@ type Reason = AdjustReason;
  * без движения товара, и по журналу должно быть понятно, почему это сделано.
  */
 export function AdjustForm({ snapshot, operator, notify }: FormProps) {
+  const { pending, run } = useSubmitGuard();
   const devices = useEquipmentStore((s) => s.devices);
   const [cell, setCell] = useState('');
   const [pickKey, setPickKey] = useState('');
@@ -47,7 +49,11 @@ export function AdjustForm({ snapshot, operator, notify }: FormProps) {
     const target = checkAddress(cell);
     if (!target || !item) return notify({ kind: 'err', text: 'Укажите ячейку, в которой лежит товар' });
     const amount = parseQty(qty);
-    if (!Number.isFinite(amount) || amount === 0) {
+    const delta = adjustmentDelta(reason, amount);
+    if (delta === null) {
+      if (reason === 'WRITE_OFF' && amount < 0) {
+        return notify({ kind: 'err', text: 'Количество списания должно быть больше нуля' });
+      }
       return notify({ kind: 'err', text: 'Укажите количество (не ноль)' });
     }
     if (!note.trim()) return notify({ kind: 'err', text: 'Укажите причину — она попадёт в журнал' });
@@ -57,7 +63,7 @@ export function AdjustForm({ snapshot, operator, notify }: FormProps) {
       at: target,
       itemKey: item.itemKey,
       itemName: item.name,
-      delta: reason === 'WRITE_OFF' ? -Math.abs(amount) : amount,
+      delta,
       reason,
       operator,
       note: note.trim(),
@@ -117,7 +123,7 @@ export function AdjustForm({ snapshot, operator, notify }: FormProps) {
       </div>
 
       <div className="op-actions">
-        <button type="button" className="op-btn-primary" onClick={submit}>
+        <button type="button" className="op-btn-primary" disabled={pending} onClick={() => run(submit)}>
           {reason === 'WRITE_OFF' ? 'Списать' : 'Скорректировать'}
         </button>
       </div>
