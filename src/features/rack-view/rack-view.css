@@ -6,6 +6,7 @@
 }
 
 .rack-view__main {
+  min-width: 0;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
@@ -60,6 +61,10 @@
 
 /* ── сетка фасада: метка полки | 32 ячейки | счётчик ── */
 .rack-grid {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  overflow-x: auto;
   display: grid;
   grid-template-columns: 22px repeat(32, minmax(14px, 1fr)) 44px;
   gap: 2px;

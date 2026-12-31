@@ -19,6 +19,7 @@
 
 .app__tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--sp-1);
   padding: 0 var(--sp-5);
   background: var(--c-surface-2);
@@ -26,6 +27,7 @@
 }
 
 .app__tab {
+  min-width: 0;
   padding: 10px var(--sp-4);
   border: 0;
   border-bottom: 3px solid transparent;
