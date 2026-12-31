@@ -5,7 +5,7 @@ import { visualizer } from 'rollup-plugin-visualizer'
 
 export default defineConfig(({ mode }) => ({
   // GitHub Pages публикует проект в подпапке /wms-sklad/.
-  base: mode === 'production' ? '/wms-sklad/' : '/',
+  base: process.env.VERCEL ? '/' : mode === 'production' ? '/wms-sklad/' : '/',
   plugins: [
     react(),
     mode === 'analyze' && visualizer({ open: true, filename: 'stats.html' }),
