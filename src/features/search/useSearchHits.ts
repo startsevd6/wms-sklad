@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo } from 'react';
 import { useWarehouseStore } from '../../store/warehouseStore';
-import type { SearchHit } from './searchIndex';
+import type { SearchHit } from '../../shared/lib/searchIndex';
 
 const NO_HITS: SearchHit[] = [];
 

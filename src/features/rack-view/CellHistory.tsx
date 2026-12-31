@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { EVENT_LABEL, describeEvent } from '../../domain/events';
 import { eventsForCell, eventsForItem } from '../../domain/history';
 import { useOperationsStore } from '../../store/operationsStore';
+import { formatDateTime } from '../../shared/lib/format';
 
 const PAGE = 6;
 
@@ -34,7 +35,7 @@ export function CellHistory({ address, itemKey }: Props) {
           {shown.map((e) => (
             <li key={e.id}>
               <div className="muted">
-                {new Date(e.ts).toLocaleString('ru-RU')} · {e.operator || 'оператор не указан'}
+                {formatDateTime(e.ts)} · {e.operator || 'оператор не указан'}
               </div>
               <div>
                 <b>{EVENT_LABEL[e.type]}.</b> {describeEvent(e)}

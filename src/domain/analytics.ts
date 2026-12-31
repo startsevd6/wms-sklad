@@ -2,6 +2,7 @@
 // Работает с УЧЁТНОЙ сеткой 01–14 / A–M / 1–32; физическая 3D-геометрия сюда не попадает.
 
 import { RACK_COUNT, SHELF_LETTERS } from './constants';
+import { foldYo } from '../shared/lib/normalize';
 
 export const RACKS: readonly string[] = Array.from({length: RACK_COUNT}, (_, i) =>
   String(i + 1).padStart(2, '0'),
@@ -38,7 +39,7 @@ export function parseAddress(
 }
 
 export function normalizeName(s: string): string {
-  return s.toLowerCase().replace(/ё/g, 'е').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  return foldYo(s).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
 const cellKey = (rack: string, shelf: string, slot: number) => `${rack}-${shelf}-${slot}`;
@@ -452,7 +453,10 @@ export function suggestSlot(
   queryOrName: string,
   opts: SuggestOptions = {},
 ): SuggestResult {
-  const n = Math.max(1, Math.min(SLOTS_PER_SHELF, Math.floor(opts.slotsNeeded ?? 1)));
+  const requestedSlots = opts.slotsNeeded ?? 1;
+  const n = Number.isFinite(requestedSlots)
+    ? Math.max(1, Math.min(SLOTS_PER_SHELF, Math.floor(requestedSlots)))
+    : 1;
   const workRacks = opts.workRacks ?? WORK_RACKS;
   const shelvesOf = opts.shelvesOf ?? allShelves;
   const zone = `${workRacks[0]}–${workRacks[workRacks.length - 1]}`;

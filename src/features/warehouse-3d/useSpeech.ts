@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { cancelSpeech, readSpeechSynthesis, readVoices, resumeSpeech, speakUtterance } from './speechApi'
 
 export function useSpeech() {
-  const supported = typeof window !== 'undefined' && 'speechSynthesis' in window
+  const supported = typeof window !== 'undefined' && readSpeechSynthesis(window) !== null
   const [speaking, setSpeaking] = useState(false)
   const [hasRuVoice, setHasRuVoice] = useState(true)
 
@@ -12,48 +13,55 @@ export function useSpeech() {
 
   useEffect(() => {
     if (!supported) return
-    const synth = window.speechSynthesis
+    const synth = readSpeechSynthesis(window)
+    if (!synth) return
     const update = () => {
-      const voices = synth.getVoices()
+      const voices = readVoices(synth)
       setHasRuVoice(voices.length === 0 || voices.some((v) => v.lang.toLowerCase().startsWith('ru')))
     }
     update()
     synth.addEventListener('voiceschanged', update)
     return () => {
+      tokenRef.current += 1
       synth.removeEventListener('voiceschanged', update)
-      if (timerRef.current) clearTimeout(timerRef.current)
-      synth.cancel()
+      if (timerRef.current !== null) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      cancelSpeech(synth)
       utterancesRef.current = []
     }
   }, [supported])
 
   const stop = useCallback(() => {
-    if (!supported) return
+    if (!supported || typeof window === 'undefined') return
     tokenRef.current += 1
-    if (timerRef.current) clearTimeout(timerRef.current)
-    window.speechSynthesis.cancel()
+    if (timerRef.current !== null) clearTimeout(timerRef.current)
+    const synth = readSpeechSynthesis(window)
+    if (synth) cancelSpeech(synth)
     utterancesRef.current = []
     setSpeaking(false)
   }, [supported])
 
   const speak = useCallback(
       (lines: string[]) => {
-        if (!supported) return
+        if (!supported || typeof window === 'undefined') return
         const validLines = lines.map((l) => l.trim()).filter(Boolean)
         if (validLines.length === 0) return
 
-        const synth = window.speechSynthesis
+        const synth = readSpeechSynthesis(window)
+        if (!synth) return
         const token = ++tokenRef.current
-        if (timerRef.current) clearTimeout(timerRef.current)
+        if (timerRef.current !== null) clearTimeout(timerRef.current)
 
-        synth.cancel()
+        cancelSpeech(synth)
         utterancesRef.current = []
 
         timerRef.current = window.setTimeout(() => {
           if (tokenRef.current !== token) return
-          if (synth.paused) synth.resume()
+          resumeSpeech(synth)
 
-          const voices = synth.getVoices()
+          const voices = readVoices(synth)
           const ruVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('ru'))
 
           // 1. В первую очередь ищем ЛОКАЛЬНЫЙ русский голос (Microsoft Irina / Pavel)
@@ -105,7 +113,10 @@ export function useSpeech() {
               }
             }
 
-            synth.speak(u)
+            if (!speakUtterance(synth, u)) {
+              utterancesRef.current = []
+              setSpeaking(false)
+            }
           }
 
           speakLine(0)

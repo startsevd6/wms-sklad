@@ -23,7 +23,7 @@ export function cellBox(rack: RackSpec, shelf: ShelfLetter, slot: number): CellB
   const physical = physicalLayout.physicalShelves(rack.number);
   const shelfHeights = physicalLayout.shelfHeights(rack.number);
   const shelfIdx = physical.indexOf(shelf);
-  if (!shelfHeights || shelfIdx < 0) return null;
+  if (!shelfHeights || shelfIdx < 0 || !Number.isInteger(slot) || slot < 1 || slot > SLOTS_PER_SHELF) return null;
 
   const widthCm = rack.widthMm / 10;
   const depthCm = rack.depthMm / 10;

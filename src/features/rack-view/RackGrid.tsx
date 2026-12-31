@@ -5,6 +5,7 @@ import type { DerivedPosition } from '../../domain/events';
 import { physicalLayout } from '../../config/physicalLayout';
 import { useSearchHits } from '../search/useSearchHits';
 import { useWarehouseStore } from '../../store/warehouseStore';
+import { moveRackAddress, rackCellId } from './gridNavigation';
 
 interface CellProps {
   address: string;
@@ -34,6 +35,7 @@ const Cell = memo(function Cell({ address, filled, hit, selected, unlinked, labe
 
   return (
     <button
+      id={rackCellId(address)}
       type="button"
       tabIndex={-1}
       className={cls}
@@ -52,13 +54,6 @@ interface RowModel {
   cells: { address: string; slot: number; pos: DerivedPosition | null }[];
   filledCount: number;
 }
-
-const MOVES: Record<string, [number, number]> = {
-  ArrowLeft: [-1, 0],
-  ArrowRight: [1, 0],
-  ArrowUp: [0, -1],
-  ArrowDown: [0, 1],
-};
 
 const SLOTS = Array.from({ length: SLOTS_PER_SHELF }, (_, i) => i + 1);
 
@@ -94,23 +89,23 @@ export function RackGrid({ rack }: { rack: number }) {
   if (!parsed) return null;
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    const move = MOVES[e.key];
-    if (!move) return;
+    const nextAddress = moveRackAddress(rack, selectedAddress, e.key, order);
+    if (!nextAddress) return;
     e.preventDefault();
-
-    const current = selectedAddress ? parseAddress(selectedAddress) : null;
-    const base = current && current.rack === rack ? current : { rack, shelf: order[0], slot: 1 };
-
-    const rowIdx = Math.min(Math.max(order.indexOf(base.shelf) + move[1], 0), order.length - 1);
-    const slot = Math.min(Math.max(base.slot + move[0], 1), SLOTS_PER_SHELF);
-    selectAddress(formatAddress(rack, order[rowIdx], slot));
+    selectAddress(nextAddress);
   };
+
+  const parsedSelected = selectedAddress ? parseAddress(selectedAddress) : null;
+  const activeAddress = parsedSelected?.rack === rack
+    ? formatAddress(rack, parsedSelected.shelf, parsedSelected.slot)
+    : formatAddress(rack, order[0], 1);
 
   return (
     <div
       className="rack-grid"
       tabIndex={0}
       role="group"
+      aria-activedescendant={rackCellId(activeAddress)}
       aria-label={`Фасад стеллажа ${String(rack).padStart(2, '0')}. Стрелки — перемещение по ячейкам`}
       onKeyDown={onKeyDown}
     >

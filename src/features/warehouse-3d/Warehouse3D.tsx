@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Component, memo, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
 import { Canvas, useThree, type ThreeEvent } from '@react-three/fiber'
 import { Edges, Html } from '@react-three/drei'
 import { MeshStandardMaterial } from 'three'
@@ -68,6 +68,14 @@ export interface Warehouse3DProps {
 }
 
 export function Warehouse3D({ active = true }: Warehouse3DProps) {
+  return (
+    <Warehouse3DErrorBoundary>
+      <Warehouse3DScene active={active} />
+    </Warehouse3DErrorBoundary>
+  )
+}
+
+function Warehouse3DScene({ active = true }: Warehouse3DProps) {
   const rigRef = useRef<CameraRigHandle>(null)
   const selectionFrom3D = useRef(false)
 
@@ -287,6 +295,31 @@ export function Warehouse3D({ active = true }: Warehouse3DProps) {
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+interface Warehouse3DErrorBoundaryState {
+  failed: boolean
+}
+
+class Warehouse3DErrorBoundary extends Component<{ children: ReactNode }, Warehouse3DErrorBoundaryState> {
+  state: Warehouse3DErrorBoundaryState = { failed: false }
+
+  static getDerivedStateFromError(): Warehouse3DErrorBoundaryState {
+    return { failed: true }
+  }
+
+  render() {
+    if (this.state.failed) return <Warehouse3DFallback />
+    return this.props.children
+  }
+}
+
+export function Warehouse3DFallback() {
+  return (
+    <div role="status" style={{ padding: 16, color: '#495057', background: '#EEF1F4', font: '14px/1.5 system-ui, sans-serif' }}>
+      3D-схема недоступна в этом браузере или на этом устройстве. Используйте складскую таблицу для просмотра ячеек.
     </div>
   )
 }
